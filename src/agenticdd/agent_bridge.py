@@ -1,0 +1,215 @@
+"""Let a coding agent (Claude Code, Codex, ...) play Marvin.
+
+A campaign created with ``--model NAME`` and without ``--provider`` does not call a
+model itself: the host hands out each request and waits for a reply. This module is
+the small command an agent uses for that exchange, so that it never has to build
+request identifiers or packets by hand.
+
+    agenticdd-marvin ROOT next              what the host sent since your last reply
+    agenticdd-marvin ROOT reply FILE.json   send your reply, then show the host's answer
+    agenticdd-marvin ROOT wait              keep waiting while the host still executes your call
+    agenticdd-marvin ROOT again             show the whole current request once more
+    agenticdd-marvin ROOT answer "TEXT"     the mathematician's answer to a question of Marvin's
+
+A reply file is JSON: {"content": "<reasoning or report>", "tool_calls": [{"name": ..., "arguments": {...}}]}.
+Everything the host sends is also saved under ``ROOT.agent/``, complete, so that a
+long message can be read from the file when the terminal cuts it.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+SHOWN_CHARS = 12000  # longer messages are printed up to here and saved complete
+WAIT_SECONDS = 540  # one call waits at most this long, below the usual shell limit of agents
+
+
+def _home(root):
+    home = Path(str(Path(root).resolve()) + ".agent")
+    (home / "inbox").mkdir(parents=True, exist_ok=True)
+    return home
+
+
+def _cli(*args):
+    p = subprocess.run([sys.executable, "-m", "agenticdd", *map(str, args)], capture_output=True, text=True)
+    out = p.stdout.strip()
+    try:
+        return json.loads(out[out.index("{"):])
+    except ValueError:
+        return {"error": (p.stderr or out)[-3000:]}
+
+
+def _state(home):
+    path = home / "state.json"
+    return json.loads(path.read_text()) if path.is_file() else {"shown": 0, "first": True, "turn": 0, "pending": None}
+
+
+def _save(home, state):
+    (home / "state.json").write_text(json.dumps(state))
+
+
+def _log(home, kind, payload):
+    with open(home / "transcript.jsonl", "a") as f:
+        f.write(json.dumps({"t": time.time(), "kind": kind, **payload}) + "\n")
+
+
+def _alive(pid):
+    """A finished child stays in the process table until its parent collects it; that is not running."""
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except OSError:
+        pass
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    stat = Path(f"/proc/{pid}/stat")
+    if stat.is_file():  # Linux: a zombie still answers kill(0)
+        return stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    return True
+
+
+def _pause(root):
+    state = _cli("inspect", root)
+    return state.get("pause") if isinstance(state, dict) else None
+
+
+def show(root, again=False):
+    home = _home(root)
+    st = _state(home)
+    request = _cli("request", root)
+    if "error" in request:
+        pause = _pause(root)
+        if pause:
+            print("PAUSED: Marvin (you) asked the mathematician a question. Put it to your user now, in your own words,\n"
+                  "with the evidence and the default, and pass the answer on with:\n"
+                  f"    agenticdd-marvin {root} answer \"<the user's answer>\"\n\n"
+                  + json.dumps({k: pause.get(k) for k in ("question", "evidence", "default_if_no_answer", "payload")}, indent=1))
+            return
+        session = _cli("status", root)
+        if "no model turn available" in request["error"] and isinstance(session, dict) and "status" in session:
+            if session["status"] == "completed":
+                print("The host accepted your final report. The campaign has ended; there is nothing more to send.\n"
+                      "Now give your user the summary that your instructions ask for.")
+            else:
+                print(f"The session has ended without an accepted report (status: {session['status']}, "
+                      f"reason: {session.get('search_stop_reason')}). There is nothing more to send.")
+            return
+        print("HOST ERROR:\n" + request["error"])
+        return
+    if "request_id" not in request:
+        print("NO REQUEST PENDING. Session status:\n" + json.dumps(request)[:3000])
+        return
+    messages = request["messages"]
+    if st["first"] or again:
+        (home / "system.md").write_text(request["system"])
+        (home / "tools.json").write_text(json.dumps(request["tools"], indent=1))
+        print("Before your first reply, read these two files completely:\n"
+              f"    {home / 'system.md'}    Marvin's instructions (the system prompt)\n"
+              f"    {home / 'tools.json'}   the tools you may call, with their argument schemas")
+        st["first"] = False
+    start = 0 if again else (st["shown"] if st["shown"] <= len(messages) else 0)
+    if start == 0 and st["shown"] and not again:
+        print("(the host shortened the conversation; this is its current form)")
+    print(f"\n=== HOST MESSAGES (turn {request.get('step')}, stage {request.get('phase')}) ===")
+    for index, message in enumerate(messages[start:], start):
+        if message["role"] == "assistant":
+            continue
+        tag = message["role"] + (f" [{message.get('tool_name')}]" if message.get("tool_name") else "")
+        body = message["content"] if isinstance(message["content"], str) else json.dumps(message["content"])
+        if len(body) > SHOWN_CHARS:
+            path = home / "inbox" / f"turn-{st['turn']:03d}-message-{index:03d}.txt"
+            path.write_text(body)
+            body = body[:SHOWN_CHARS] + f"\n... [cut here; the complete message of {len(body)} characters is in {path}: read it]"
+        print(f"--- {tag} ---\n{body}")
+    print("\nlimits: " + json.dumps(request.get("limits")))
+    st.update(shown=len(messages), request_id=request["request_id"])
+    _save(home, st)
+
+
+def wait(root, seconds=WAIT_SECONDS):
+    home = _home(root)
+    end = time.time() + seconds
+    while time.time() < end:
+        st = _state(home)
+        if not st.get("pending"):
+            break
+        if not _alive(st["pending"]):
+            st["pending"] = None
+            _save(home, st)
+            break
+        time.sleep(2)
+    st = _state(home)
+    if st.get("pending"):
+        print(f"STILL RUNNING: the host is still executing your last call. Run `agenticdd-marvin {root} wait` again.")
+        return
+    error = (home / "respond.err").read_text().strip() if (home / "respond.err").is_file() else ""
+    if "Traceback" in error or "error:" in error.lower():
+        print("THE HOST REFUSED YOUR REPLY (nothing was executed unless a tool result below says so):\n" + error[-2500:])
+    show(root)
+
+
+def reply(root, path):
+    home = _home(root)
+    st = _state(home)
+    if st.get("pending") and _alive(st["pending"]):
+        print(f"Your previous reply is still being processed. Run `agenticdd-marvin {root} wait`.")
+        return
+    if "request_id" not in st:
+        print(f"Run `agenticdd-marvin {root} next` first.")
+        return
+    try:
+        answer = json.loads(Path(path).read_text())
+        calls = [{"id": f"call_{st['turn']}_{i}", "name": c["name"], "arguments": c.get("arguments", {})}
+                 for i, c in enumerate(answer.get("tool_calls") or [])]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"Could not read {path} as a reply ({error}). Expected: "
+              '{"content": "...", "tool_calls": [{"name": "...", "arguments": {...}}]}')
+        return
+    packet = {"request_id": st["request_id"], "response": {"content": str(answer.get("content", "")), "tool_calls": calls}}
+    (home / "packet.json").write_text(json.dumps(packet))
+    _log(home, "reply", {"turn": st["turn"], "content": packet["response"]["content"], "tool_calls": calls})
+    with open(home / "respond.out", "w") as out, open(home / "respond.err", "w") as err:
+        process = subprocess.Popen([sys.executable, "-m", "agenticdd", "respond", str(root), str(home / "packet.json")],
+                                   stdout=out, stderr=err, start_new_session=True)
+    st.update(pending=process.pid, turn=st["turn"] + 1)
+    _save(home, st)
+    wait(root)
+
+
+def answer(root, text):
+    result = _cli("steer", root, text)
+    if "error" in result:
+        print("The answer was not delivered:\n" + result["error"])
+        return
+    _log(_home(root), "answer", {"text": text})
+    print("Answer delivered.")
+    show(root)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) < 2 or argv[1] not in ("next", "reply", "wait", "again", "answer") or (argv[1] in ("reply", "answer") and len(argv) < 3):
+        print(__doc__)
+        return 2
+    root, command = argv[0], argv[1]
+    if not Path(root).is_dir():
+        print(f"{root} is not a campaign folder")
+        return 2
+    if command == "next":
+        show(root)
+    elif command == "again":
+        show(root, again=True)
+    elif command == "reply":
+        reply(root, argv[2])
+    elif command == "wait":
+        wait(root)
+    else:
+        answer(root, " ".join(argv[2:]))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

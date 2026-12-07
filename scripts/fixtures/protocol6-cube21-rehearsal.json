@@ -1,0 +1,382 @@
+{
+  "budget": {
+    "cpu_count": 2,
+    "gpu_count": 0,
+    "wall_seconds": 600
+  },
+  "buffer_refits": [
+    {
+      "completed_passes": 1,
+      "iteration": 2,
+      "training_rows": 128,
+      "updates": 32
+    },
+    {
+      "completed_passes": 1,
+      "iteration": 4,
+      "training_rows": 128,
+      "updates": 32
+    }
+  ],
+  "campaign": "acb6a5cb8dc85c981843499a53eb127d3a200116c9f1eee808c8721316129cb9",
+  "certificates": 0,
+  "contract_target": 177162268,
+  "design_type": {
+    "count": 21,
+    "dimension": 3,
+    "equivalence": "cube-isometries-and-relabeling",
+    "name": "unit-cube-packing"
+  },
+  "driver": "deterministic",
+  "elapsed_seconds": 27.884331941604614,
+  "events": [
+    {
+      "action": "prior",
+      "complete": true,
+      "measurements": {
+        "rows": 0
+      },
+      "phase": "pilot",
+      "revision": 1,
+      "settings": {}
+    },
+    {
+      "action": "pilot",
+      "complete": false,
+      "measurements": {
+        "exception": "injected acceptance-test worker fault",
+        "reason": "ArithmeticError"
+      },
+      "phase": "interrupted",
+      "revision": 2,
+      "settings": {}
+    },
+    {
+      "action": "recover",
+      "complete": null,
+      "measurements": {
+        "preserved_failed_revision": 2,
+        "resume_phase": "pilot"
+      },
+      "phase": "pilot",
+      "revision": 3,
+      "settings": {}
+    },
+    {
+      "action": "pilot",
+      "complete": true,
+      "measurements": {
+        "evaluations": 24,
+        "reason": "measured",
+        "valid_objects": 24
+      },
+      "phase": "acquire",
+      "revision": 4,
+      "settings": {}
+    },
+    {
+      "action": "acquire",
+      "complete": true,
+      "measurements": {
+        "actual_min_run_evaluations": 16,
+        "completed_roots": 83,
+        "elite_reference_count": 40,
+        "evaluations": 1328,
+        "holdout_objects": 16,
+        "split_run_counts": {
+          "elite_reference": 27,
+          "holdout": 9,
+          "probe_holdout": 8,
+          "training": 29
+        },
+        "training_median": 21089212,
+        "training_objects": 64,
+        "workers": 2
+      },
+      "phase": "learnability",
+      "revision": 5,
+      "settings": {}
+    },
+    {
+      "action": "analyze",
+      "complete": null,
+      "measurements": {
+        "label": "computed, not certified",
+        "ok": true
+      },
+      "phase": "learnability",
+      "revision": 6,
+      "settings": {}
+    },
+    {
+      "action": "analyze",
+      "complete": null,
+      "measurements": {
+        "label": "computed, not certified",
+        "ok": false
+      },
+      "phase": "learnability",
+      "revision": 7,
+      "settings": {}
+    },
+    {
+      "action": "learnability",
+      "complete": false,
+      "measurements": {
+        "correlation": 0.086626006722291,
+        "interval": [
+          -0.002444990542602275,
+          0.4359698681732579
+        ],
+        "shuffled_correlation": -0.07423745538172502,
+        "warning": "score not learnable in this encoding: the held-out probe did not establish positive ranking"
+      },
+      "phase": "learnability",
+      "revision": 8,
+      "settings": {}
+    },
+    {
+      "action": "learnability",
+      "complete": true,
+      "measurements": {
+        "correlation": 0.086626006722291,
+        "interval": [
+          -0.002444990542602275,
+          0.4359698681732579
+        ],
+        "shuffled_correlation": -0.07423745538172502,
+        "warning": "score not learnable in this encoding: the held-out probe did not establish positive ranking"
+      },
+      "phase": "fit",
+      "revision": 9,
+      "settings": {
+        "reason": "Finite score probe is inconclusive; evaluate the generative reward law independently."
+      }
+    },
+    {
+      "action": "fit",
+      "complete": true,
+      "measurements": {
+        "completed_passes": 2,
+        "training_rows": 64,
+        "updates": 32
+      },
+      "phase": "screen",
+      "revision": 10,
+      "settings": {
+        "advice_id": "af8428f786041013b27552f94096dea1c8c30ab5136baf68e033d436b77bb913"
+      }
+    },
+    {
+      "action": "screen",
+      "complete": true,
+      "measurements": {
+        "activity_fraction": 1.0,
+        "plausible": true,
+        "probe_radius": 0.1,
+        "resolution_pass": true
+      },
+      "phase": "recipe",
+      "revision": 11,
+      "settings": {}
+    },
+    {
+      "action": "recipe",
+      "complete": true,
+      "measurements": {
+        "launch_recipe": {
+          "constraints": {},
+          "local_move": "none",
+          "radius": 0.1,
+          "sampler": "midpoint",
+          "steps": 2
+        }
+      },
+      "phase": "capture",
+      "revision": 12,
+      "settings": {}
+    },
+    {
+      "action": "capture",
+      "complete": true,
+      "measurements": {
+        "binned_p": 1.0,
+        "class_rule": "sphere-rms-0.001-matched-cube-isometries",
+        "copy_fraction": 0.0,
+        "decision": "pass_shift_reported",
+        "distinct_class_fraction": 1.0,
+        "draws": 32,
+        "guards_passed": true,
+        "mmd_p": 0.024390243902439025,
+        "packing_rms": {
+          "boundary": "inclusive",
+          "copy_against": "all_training_designs",
+          "denominator": "all_panel_draws",
+          "distinct": "greedy_representatives_in_ascending_verified_key_order",
+          "metric": "minimum_rms_per_sphere",
+          "symmetry": "sphere_permutations_and_signed_axis_permutations_about_cube_center",
+          "tolerance": "1/1000"
+        },
+        "parent_groups": 32,
+        "passed": true,
+        "reference_runs": 27,
+        "score_decision": "pass_shift_reported",
+        "upper_tail_deficit_p": 1.0,
+        "validity": 1.0
+      },
+      "phase": "group_probe",
+      "revision": 13,
+      "settings": {}
+    },
+    {
+      "action": "group_probe",
+      "complete": true,
+      "measurements": {
+        "informative_fraction": 1.0,
+        "passed": true
+      },
+      "phase": "live",
+      "revision": 14,
+      "settings": {}
+    },
+    {
+      "action": "live",
+      "complete": true,
+      "measurements": {
+        "buffer_refit_count": 1,
+        "iterations": 3,
+        "updates": 3
+      },
+      "phase": "live",
+      "revision": 15,
+      "settings": {
+        "advice_id": "1817a2b2611e45d1f22194f7971bc22b5b685eacefc0fb5299aac20a1f68888f"
+      }
+    },
+    {
+      "action": "live",
+      "complete": true,
+      "measurements": {
+        "buffer_refit_count": 1,
+        "iterations": 2,
+        "updates": 2
+      },
+      "phase": "qualified",
+      "revision": 16,
+      "settings": {
+        "advice_id": "9e5641f55b6c7f70f373690723798f51ba4dc8a587afa490002d888efddf3b52"
+      }
+    }
+  ],
+  "history_reads": [
+    {
+      "arguments": {
+        "limit": 2,
+        "offset": 0,
+        "stage": "live"
+      },
+      "campaign": "cube21-rehearsal",
+      "label": "Read the first live rows from the cube21 rehearsal",
+      "response": {
+        "next_offset": 2,
+        "offset": 0,
+        "rows": [
+          {
+            "applied": true,
+            "best": 57179965.0,
+            "best_of_k": 55504431.5,
+            "collapse": false,
+            "distinct_classes": 16,
+            "groups": 4,
+            "informative_groups": 4,
+            "iteration": 0,
+            "k": 4,
+            "mean_best_child_gain": 12742517.5,
+            "recent_children": 16,
+            "recent_distinct_class_fraction": 1.0,
+            "relative_weight_change": 0.0009130815067873914,
+            "update_over_exploration": 0.025039822721499492,
+            "withheld_groups": 0
+          },
+          {
+            "applied": true,
+            "best": 73857764.0,
+            "best_of_k": 66773670.25,
+            "buffer_refit": {
+              "complete": true,
+              "completed_passes": 1,
+              "corpus": "d9c6a18d24f4687e51caedb09e6b5cbcbdd5837ad9b4286ef3b3fd63366611b6",
+              "updates": 32
+            },
+            "collapse": false,
+            "distinct_classes": 16,
+            "groups": 4,
+            "informative_groups": 4,
+            "iteration": 1,
+            "k": 4,
+            "mean_best_child_gain": 5607331.25,
+            "recent_children": 32,
+            "recent_distinct_class_fraction": 1.0,
+            "relative_weight_change": 0.0008522948293212853,
+            "update_over_exploration": 0.02691933341245734,
+            "withheld_groups": 0
+          }
+        ],
+        "total": 5
+      },
+      "section": "live",
+      "tool": "read_history"
+    },
+    {
+      "arguments": {
+        "limit": 2,
+        "offset": 0,
+        "stage": "report"
+      },
+      "campaign": "cube21-rehearsal",
+      "label": "Read the first report rows from the cube21 rehearsal",
+      "response": {
+        "next_offset": 2,
+        "offset": 0,
+        "rows": [
+          {
+            "figure": "capture",
+            "lower": 15938573.0,
+            "pull": null,
+            "reference_count": 40.0,
+            "reference_fraction": 1.0,
+            "reference_sigma": 0.0,
+            "sample_count": 32.0,
+            "sample_fraction": 1.0,
+            "sample_sigma": 0.0,
+            "series": "capture",
+            "upper": 50188450.0
+          },
+          {
+            "figure": "boosting",
+            "lower": 187117.5,
+            "pull": 3.5815749876881227,
+            "reference_count": 14.0,
+            "reference_fraction": 0.21875,
+            "reference_sigma": 0.052060753458381646,
+            "sample_count": 23.0,
+            "sample_fraction": 0.9583333333333334,
+            "sample_sigma": 0.1998263134713633,
+            "series": "chance",
+            "upper": 18162282.5
+          }
+        ],
+        "stage": "report",
+        "total": 17
+      },
+      "section": "report",
+      "tool": "read_history"
+    }
+  ],
+  "live_iterations": 5,
+  "mode": "rehearsal",
+  "phase": "qualified",
+  "profile_digest": "d0fe7178d32d2b0d67d7ddf2a6fdbe37df983449d0e6db5e6bf594ad1f5e2606",
+  "protocol": 6,
+  "seed": 162
+}

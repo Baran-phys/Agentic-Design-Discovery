@@ -1,0 +1,36 @@
+{
+  "baseline_trials": 1024,
+  "budget": 2000000,
+  "capture_score": 3,
+  "capture_trials": 128,
+  "cheap_trials": 8,
+  "constraints": {},
+  "costs": {
+    "fit_update": 4,
+    "nft_update": 4,
+    "repair_verify": 100,
+    "sample_step": 1,
+    "verify": 1
+  },
+  "equivalence": "hilbert-function",
+  "hard_constraints": "A nonempty order ideal inside a six-by-six box.",
+  "invalid_reward": -1,
+  "known_bounds": {
+    "reason": "There are five monomials of degree four in two variables.",
+    "upper_score": 5
+  },
+  "objective": "Maximize the degree-four Hilbert function of a finite monomial order ideal in Q[x,y].",
+  "quality_bar": 5,
+  "repair": {},
+  "seed": 8675309,
+  "source_tolerance": 0.05,
+  "task": {
+    "degree": 4,
+    "equivalence": "hilbert-function",
+    "height": 6,
+    "name": "h-vector",
+    "width": 6
+  },
+  "verifier": "two-variable-order-ideal-v1",
+  "version": "1"
+}

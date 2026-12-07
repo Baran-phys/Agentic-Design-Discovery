@@ -1,0 +1,238 @@
+{
+  "version": 6,
+  "status": "AgenticDD protocol 6, run-resampled capture",
+  "budget": {
+    "_about": "Shares of the contract's time budget",
+    "pilot_share_max": 0.01,
+    "data_share_min": 0.1,
+    "data_share_default": 0.18,
+    "data_share_max": 0.3,
+    "fit_share": 0.15,
+    "sampling_share_max": 0.04,
+    "capture_share": 0.08,
+    "other_share": 0.02,
+    "flowttd_share_min": 0.5,
+    "reserve_share": 0.02,
+    "reserve_min_seconds": 300
+  },
+  "pilot": {
+    "_about": "Cost and chance-level measurement",
+    "evaluations_min": 200,
+    "chance_valid_min": 1000,
+    "enumerate_multiple": 10
+  },
+  "data_nevergrad": {
+    "_about": "Nevergrad data stage and the elite training set",
+    "run_evaluations_min": 200,
+    "run_evaluations_per_site": 20,
+    "elite_fraction": 0.25,
+    "elite_fraction_fixed": true,
+    "training_min": 10000,
+    "training_per_site": 200,
+    "elite_reference_min": 2000,
+    "train_per_run_max": 10,
+    "reference_per_run_max": 2,
+    "elite_reference_runs_min": 1000,
+    "holdout_min": 500,
+    "holdout_fraction": 0.1,
+    "chance_quantile": 0.9,
+    "run_fraction_max": 0.1
+  },
+  "marvin_designs": {
+    "_about": "Designs Marvin constructs itself",
+    "stages": [
+      "prior",
+      "data"
+    ],
+    "training_fraction_max": 0.1,
+    "in_heldout_reference": false,
+    "same_elite_threshold": true
+  },
+  "flow_model": {
+    "_about": "Backend and architecture",
+    "backend": "transformer",
+    "positional_encoding": {
+      "ordered": true,
+      "set": false
+    },
+    "width_min": 256,
+    "depth_min": 2,
+    "heads_min": 8,
+    "width_default": 256,
+    "depth_default": 2,
+    "heads_default": 8
+  },
+  "fit": {
+    "_about": "Training the flow on the elite set",
+    "lr_default": 0.0001,
+    "batch_default": 128,
+    "batch_min": 64,
+    "batch_fraction_max": 0.1,
+    "fit_passes": 10000,
+    "refit_passes": 1000,
+    "validation_block_min": 64,
+    "checkpoint_selection": [
+      "heldout_loss",
+      "small_probe"
+    ]
+  },
+  "sampling": {
+    "_about": "Sampler, radius sweep and step check",
+    "steps_min": 64,
+    "steps_default_max": 100,
+    "step_check": {
+      "rule": "point_estimate",
+      "histogram_distance_max": 0.02,
+      "draws_min": 2048
+    },
+    "radius_sweep_required": true,
+    "radius_grid": [
+      0.05,
+      0.1,
+      0.15,
+      0.2,
+      0.3,
+      0.45,
+      0.65
+    ],
+    "radius_sweep_parents": 200,
+    "radius_sweep_children": 8,
+    "radius_sweep_arms": [
+      "learned",
+      "zero_field",
+      "random_edit"
+    ],
+    "radius_criterion": "novel_best_child_at_least_parent",
+    "probe_draws": 32,
+    "local_move_default": "none"
+  },
+  "capture": {
+    "_about": "Surrogate validation against the held-out elite reference",
+    "activity_fraction": 0.5,
+    "plausibility_role": "report_only",
+    "panel_draws": 512,
+    "statistics": [
+      "binned_rewards",
+      "mmd_rewards",
+      "upper_tail_deficit"
+    ],
+    "mmd_features": "rewards",
+    "reference": "heldout_elite_same_threshold",
+    "parent_sampling": "uniform_without_replacement",
+    "or_better": {
+      "rule": "resampled_upper_tail_deficit",
+      "description": "The upper-tail deficit is within the reference resampling range and the excess exceeds the deficit."
+    },
+    "validity_min": 0.9,
+    "copy_fraction_max": 0.2,
+    "distinct_class_fraction_min": 0.2,
+    "escalation_after_failed_panels": 2,
+    "alpha": 0.05,
+    "resamples": 400,
+    "bins_max": 12,
+    "bin_expected_count_min": 5,
+    "reference_runs_min": 20,
+    "packing_rms": {
+      "tolerance": "1/1000",
+      "metric": "minimum_rms_per_sphere",
+      "symmetry": "sphere_permutations_and_signed_axis_permutations_about_cube_center",
+      "boundary": "inclusive",
+      "copy_against": "all_training_designs",
+      "distinct": "greedy_representatives_in_ascending_verified_key_order",
+      "denominator": "all_panel_draws"
+    }
+  },
+  "flowttd": {
+    "_about": "Live post-training",
+    "informative_fraction_min": 0.3,
+    "children": 8,
+    "groups": 16,
+    "live_iterations_min": 10000,
+    "block_default": 250,
+    "block_tuning": 50,
+    "block_max": 500,
+    "refit_interval": 250,
+    "collapse_window_children": 1280,
+    "collapse_distinct_class_fraction_min": 0.2
+  },
+  "smac3": {
+    "_about": "Settings advice",
+    "trial_iterations": 50,
+    "trusted_trials": 8,
+    "apply_by": "advice_id"
+  },
+  "marvin_llm": {
+    "_about": "Limits on Marvin",
+    "turns_max": 400,
+    "turns_per_stage_max": 40,
+    "turns_flowttd_max": 200,
+    "identical_rejected_action_max": 3,
+    "tool_response_tokens_max": 2000,
+    "always_loaded_tokens_max": 4000,
+    "buffer_page_max": 20
+  },
+  "waivers": {
+    "_about": "What the mathematician may lower by signature",
+    "rule": "signed_waiver",
+    "expensive_verifier_scales": [
+      "training_min",
+      "elite_reference_min",
+      "fit_passes",
+      "live_iterations"
+    ],
+    "not_waivable": [
+      "stage_order",
+      "capture"
+    ]
+  },
+  "report": {
+    "_about": "Figures the host draws for the final report",
+    "figures": [
+      "capture_histogram_with_pulls",
+      "boosting_histogram_with_pulls"
+    ],
+    "binning": "shared across all curves in a figure; one bin per value for integer rewards",
+    "bin_expected_count_min": 5,
+    "normalisation": "unit area; a counts version is saved alongside",
+    "uncertainties": "Capture resamples optimizer runs for reference and clusters by parent for generated children. Boosting uses run resampling and Poisson errors.",
+    "pull": "(sample - reference) / sqrt(sigma_sample^2 + sigma_reference^2)",
+    "pull_bands": [
+      1,
+      2
+    ],
+    "boosting_snapshots": [
+      "chance",
+      "training_elite",
+      "flowttd_first_block",
+      "flowttd_mid",
+      "flowttd_last_block"
+    ],
+    "boosting_pull_reference": "training_elite",
+    "marks": [
+      "target",
+      "best_certified"
+    ],
+    "outputs": [
+      "pdf",
+      "png",
+      "csv"
+    ]
+  },
+  "changes_from_v4_v5": {
+    "training_min": "2000 -> 10000",
+    "elite_reference_min": "new",
+    "backend": "new: transformer only; the MLP field is removed",
+    "width_min, depth_min": "128, 3 -> 256, 2",
+    "steps": "16 -> 64",
+    "step_check": "simultaneous confidence bound -> point estimate with a minimum sample",
+    "radius_sweep_required": "new: the radius was fixed at 0.65 and never tuned",
+    "capture": "Run-resampled binned reward, MMD and upper-tail deficit with one child per selected parent.",
+    "fit_passes": "50 -> 10000 (training runs to the floor; the sampling checkpoint is chosen by held-out loss and a probe)",
+    "refit_passes": "10 -> 1000",
+    "live_iterations": "1000 -> 10000",
+    "model": "width 256, 2 layers, 8 heads, lr 1e-4, batch 128 (FlowTTD defaults)",
+    "reserve": "new: 2% of time, at least 300 s, taken from the data share (0.20 -> 0.18)",
+    "limits": "new: LLM turns, repeated rejected actions, tool response size, collapse flag",
+    "mmd_features": "rewards only; a distinct-class floor is added to capture because rewards alone cannot detect repeated objects"
+  }
+}

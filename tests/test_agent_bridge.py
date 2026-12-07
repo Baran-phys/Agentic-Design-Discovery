@@ -1,0 +1,104 @@
+"""The command with which a coding agent plays Marvin (hand-over transport)."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from agenticdd.core import cli
+from test_marvin_cube21_release import cube21
+
+
+def bridge(root, *args):
+    p = subprocess.run([sys.executable, "-m", "agenticdd.agent_bridge", str(root), *map(str, args)],
+                       capture_output=True, text=True, timeout=300)
+    return p.stdout + p.stderr
+
+
+@pytest.fixture
+def campaign(tmp_path, capsys):
+    contract = tmp_path / "contract.json"
+    contract.write_text(json.dumps(cube21()))
+    brief = tmp_path / "brief.md"
+    brief.write_text("# Pack 21 equal spheres in the unit cube.\n")
+    root = tmp_path / "c"
+    cli.create([str(root), "--contract", str(contract), "--brief", str(brief), "--rehearsal", "--development",
+                "--model", "a-coding-agent"])
+    capsys.readouterr()
+    return root
+
+
+def test_an_agent_reads_the_request_replies_with_tool_calls_and_gets_the_results(campaign, tmp_path):
+    root = campaign
+    home = Path(str(root.resolve()) + ".agent")
+    first = bridge(root, "next")
+    assert "system.md" in first and "tools.json" in first and "Pack 21 equal spheres" in first
+    assert "You are Marvin" in (home / "system.md").read_text()
+    tools = {t["name"] for t in json.loads((home / "tools.json").read_text())}
+    assert {"inspect_discovery", "advance_discovery", "read_problem", "ask_mathematician"} <= tools
+    assert "HOST MESSAGES" in bridge(root, "next") and "system.md" not in bridge(root, "next")  # nothing new is repeated
+
+    reply = tmp_path / "r001.json"
+    reply.write_text(json.dumps({"content": "I read the object format first.",
+                                 "tool_calls": [{"name": "read_problem", "arguments": {"section": "object"}},
+                                                {"name": "inspect_discovery", "arguments": {}}]}))
+    answer = bridge(root, "reply", reply)
+    assert "tool [read_problem]" in answer and "centers_ticks" in answer
+    assert "tool [inspect_discovery]" in answer and '"phase":"prior"' in answer.replace(" ", "")
+
+    reply.write_text(json.dumps({"content": "The prior stage takes no design from me.",
+                                 "tool_calls": [{"name": "advance_discovery",
+                                                 "arguments": {"action": "prior", "settings": {}, "expected_revision": 0}}]}))
+    assert '"phase":"pilot"' in bridge(root, "reply", reply).replace(" ", "")
+    log = [json.loads(line) for line in (home / "transcript.jsonl").read_text().splitlines()]
+    assert [e["turn"] for e in log if e["kind"] == "reply"] == [0, 1]
+    assert "system.md" in bridge(root, "again")  # the whole request can be shown once more
+
+
+def test_a_malformed_reply_and_a_refused_reply_are_reported_and_the_exchange_goes_on(campaign, tmp_path):
+    root = campaign
+    bridge(root, "next")
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json")
+    assert "Could not read" in bridge(root, "reply", bad)
+    text_only = tmp_path / "text.json"
+    text_only.write_text(json.dumps({"content": "Final report: done.", "tool_calls": []}))
+    refused = bridge(root, "reply", text_only)  # the campaign has not ended: no report yet
+    assert "REFUSED" in refused and "stop reason" in refused
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps({"content": "", "tool_calls": [{"name": "inspect_discovery", "arguments": {}}]}))
+    assert "tool [inspect_discovery]" in bridge(root, "reply", good)
+
+
+def test_a_question_to_the_mathematician_is_shown_and_answered(campaign, tmp_path):
+    root = campaign
+    bridge(root, "next")
+    ask = tmp_path / "ask.json"
+    ask.write_text(json.dumps({"content": "I need a decision.", "tool_calls": [{"name": "ask_mathematician", "arguments": {
+        "question": "May I use the cubic lattice as a prior?", "evidence": "none yet", "default_if_no_answer": "no"}}]}))
+    shown = bridge(root, "reply", ask)
+    if "PAUSED" not in shown:
+        shown = bridge(root, "next")
+    assert "PAUSED" in shown and "cubic lattice" in shown and "answer" in shown
+    delivered = bridge(root, "answer", "Yes, use it.")
+    assert "Answer delivered" in delivered and "Yes, use it." in delivered
+
+
+def test_an_accepted_final_report_is_shown_as_the_end_and_not_as_an_error(tmp_path, monkeypatch, capsys):
+    from agenticdd import agent_bridge
+
+    root = tmp_path / "c"
+    root.mkdir()
+
+    def host(command, *args):
+        if command == "request":
+            return {"error": "Traceback ...\nRuntimeError: no model turn available: completed"}
+        if command == "status":
+            return {"status": "completed", "report_origin": "marvin", "final_message": "FINAL REPORT ...", "n_steps": 35}
+        return {"phase": "qualified", "pause": None}
+
+    monkeypatch.setattr(agent_bridge, "_cli", host)
+    agent_bridge.show(root)
+    shown = capsys.readouterr().out
+    assert "accepted your final report" in shown and "HOST ERROR" not in shown and "Traceback" not in shown

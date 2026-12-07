@@ -1,0 +1,2400 @@
+{
+  "calls": [
+    {
+      "arguments": {},
+      "campaign": "census",
+      "label": "Read the initial state",
+      "response": {
+        "actions": [
+          "prior"
+        ],
+        "best_by_stage": {},
+        "budget": {
+          "cpu_count": 1,
+          "gpu_count": 0,
+          "wall_seconds": 3600
+        },
+        "capture_attempts": 0,
+        "codec": "native",
+        "codecs": [
+          "native",
+          "adjacent-differences-v1"
+        ],
+        "dimension": 4,
+        "draws": 0,
+        "driver": "marvin",
+        "frozen_recipe": null,
+        "launch_recipe": null,
+        "live_iterations": 0,
+        "measured_seconds": {
+          "actions_wall": 0,
+          "allocated_cpu": 0.08543896675109863,
+          "allocated_gpu": 0.0,
+          "cpu": 0,
+          "cpu_complete": true,
+          "gpu": 0
+        },
+        "mode": "qualification",
+        "pause": null,
+        "pending": null,
+        "phase": "prior",
+        "prompt_receipt": {
+          "always_loaded_tokens": 4000,
+          "sha256": {
+            "FLOWTTD_REFERENCE.md": "88d505ffa1ff84ed9dbb93cf503c644971422f3276e1215da1db880afa7fb4c8",
+            "MARVIN.md": "aaba66f21e212bf8570e3bd0aa8eba5e7e13e0c34b609f6bf3eccf31af408599",
+            "floors.json": "23461282f1020c7dc15159d4b8c1c79ec72bb95c9628bb5d329968990ed7aa96"
+          },
+          "tokenizer": "cl100k_base"
+        },
+        "protocol": 6,
+        "public_certificate_count": 0,
+        "public_certificates": [],
+        "report_figures": null,
+        "results": {},
+        "revision": 0,
+        "stop_reason": null
+      },
+      "section": "opening",
+      "tool": "inspect_discovery"
+    },
+    {
+      "arguments": {
+        "section": "B18"
+      },
+      "campaign": "census",
+      "label": "Read the glossary",
+      "response": {
+        "next_offset": null,
+        "offset": 0,
+        "section": "B18",
+        "text": "## B18. Glossary\n\n- Zero-field control: the sampler with the learned field switched off; it returns the corrupted start.\n- Random edit: a random change of the same number of sites as the learned proposal, from the same parent.\n- Best-of-k: the expected best reward among k independent draws.\n- Pull: the difference in a histogram bin divided by its combined uncertainty.\n- Probe: a measurement that leaves the recipe unchanged.\n- Launch recipe: the radius, integration steps, sampler, constraints and `local_move` used for capture and live sampling. The registered live sampler uses `local_move=\"none\"`.\n- Waiver: a signed statement from the mathematician that lowers a named floor to a stated value."
+      },
+      "section": "opening",
+      "tool": "read_reference"
+    },
+    {
+      "arguments": {
+        "action": "prior",
+        "expected_revision": 0,
+        "settings": {}
+      },
+      "campaign": "census",
+      "label": "Price the optional prior import",
+      "response": {
+        "action": "prior",
+        "budget": {
+          "available_seconds": 72.0,
+          "bucket": "other",
+          "pilot_kernel_estimate": null,
+          "unit": "seconds"
+        },
+        "floors": {
+          "capture_share": 0.08,
+          "data_share_default": 0.18,
+          "data_share_max": 0.3,
+          "data_share_min": 0.1,
+          "fit_share": 0.15,
+          "flowttd_share_min": 0.5,
+          "other_share": 0.02,
+          "pilot_share_max": 0.01,
+          "reserve_min_seconds": 300,
+          "reserve_share": 0.02,
+          "sampling_share_max": 0.04
+        },
+        "revision": 0,
+        "settings": {},
+        "smac3": null
+      },
+      "section": "opening",
+      "tool": "preview_discovery"
+    },
+    {
+      "arguments": {
+        "object": {
+          "matrix": [
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ]
+          ]
+        },
+        "reason": "Equal rows should be singular."
+      },
+      "campaign": "census",
+      "label": "Score two equal rows",
+      "response": {
+        "class_key": "1,1;1,1",
+        "cost_seconds": 0.11823776799974439,
+        "nearest": [],
+        "rank": 1,
+        "rewards": {
+          "absolute_determinant": 0
+        },
+        "valid": true
+      },
+      "section": "designs",
+      "tool": "evaluate_design"
+    },
+    {
+      "arguments": {
+        "object": {
+          "matrix": [
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ]
+          ]
+        },
+        "reason": "Use equal rows as a singular baseline.",
+        "source": "pattern"
+      },
+      "campaign": "census",
+      "label": "Stage this design for comparison",
+      "response": {
+        "added": false,
+        "class_key": "1,1;1,1",
+        "cost_seconds": 0.10937578799985204,
+        "nearest": [],
+        "rank": 1,
+        "reason": "elite threshold unavailable; staged for data selection",
+        "rewards": {
+          "absolute_determinant": 0
+        },
+        "staged": true,
+        "valid": true
+      },
+      "section": "designs",
+      "tool": "propose_design"
+    },
+    {
+      "arguments": {
+        "limit": 1,
+        "offset": 0,
+        "sort": "reward"
+      },
+      "campaign": "census",
+      "label": "Inspect its public representative",
+      "response": {
+        "next_offset": null,
+        "offset": 0,
+        "rows": [
+          {
+            "class_key": "1,1;1,1",
+            "features": [
+              1.0,
+              1.6773522257026126e-17
+            ],
+            "index": 1,
+            "object": {
+              "matrix": [
+                [
+                  1,
+                  1
+                ],
+                [
+                  1,
+                  1
+                ]
+              ]
+            },
+            "origin": "marvin",
+            "reward": 0,
+            "stage": "propose_design"
+          }
+        ],
+        "total": 1
+      },
+      "section": "designs",
+      "tool": "read_buffer"
+    },
+    {
+      "arguments": {
+        "parent": {
+          "matrix": [
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ]
+          ]
+        },
+        "radius": 0.1
+      },
+      "campaign": "census",
+      "label": "Probe before a model is fitted",
+      "response": {
+        "error": "ValueError: ask_flow requires a fitted model",
+        "escalation": false
+      },
+      "section": "designs",
+      "tool": "ask_flow"
+    },
+    {
+      "arguments": {
+        "section": "object"
+      },
+      "campaign": "census",
+      "label": "Read the public object format",
+      "response": {
+        "next_offset": null,
+        "offset": 0,
+        "section": "object",
+        "text": "{\n  \"format\": {\n    \"matrix\": {\n      \"type\": \"int\",\n      \"shape\": [\n        2,\n        2\n      ]\n    }\n  },\n  \"valid_example\": {\n    \"matrix\": [\n      [\n        1,\n        -1\n      ],\n      [\n        -1,\n        -1\n      ]\n    ]\n  },\n  \"invalid_example\": {}\n}"
+      },
+      "section": "designs",
+      "tool": "read_problem"
+    },
+    {
+      "arguments": {
+        "code": "import json\nwith open(\"buffer.json\") as f: rows = json.load(f)\nprint(len(rows))",
+        "reason": "Measure the size of the public buffer."
+      },
+      "campaign": "census",
+      "label": "Compute the number of exposed design rows",
+      "response": {
+        "backend": "isolated Python / Landlock and seccomp",
+        "cost_seconds": 0.7414390789999743,
+        "label": "computed, not certified",
+        "ok": true,
+        "output": "1\n",
+        "truncated": false
+      },
+      "section": "designs",
+      "tool": "analyze"
+    },
+    {
+      "arguments": {
+        "default_if_no_answer": "Keep the target.",
+        "evidence": "The planned census has sixteen labelled matrices.",
+        "question": "Keep the census target?"
+      },
+      "campaign": "census",
+      "label": "Pause for a decision",
+      "response": {
+        "asked_at": 1796657660.4563634,
+        "deadline": null,
+        "default_if_no_answer": "Keep the target.",
+        "evidence": "The planned census has sixteen labelled matrices.",
+        "kind": "question",
+        "paused": true,
+        "prior_phase": "prior",
+        "question": "Keep the census target?"
+      },
+      "section": "designs",
+      "tool": "ask_mathematician"
+    },
+    {
+      "arguments": {
+        "limit": 1,
+        "offset": 1,
+        "stage": "ask_mathematician"
+      },
+      "campaign": "census",
+      "label": "Inspect the recorded answer",
+      "response": {
+        "next_offset": null,
+        "offset": 1,
+        "rows": [
+          {
+            "action": "ask_mathematician",
+            "phase": "prior",
+            "result": {
+              "answer": "Keep the target.",
+              "default_applied": false,
+              "paused": false,
+              "question": "Keep the census target?"
+            },
+            "revision": 5
+          }
+        ],
+        "total": 2
+      },
+      "section": "designs",
+      "tool": "read_history"
+    },
+    {
+      "arguments": {
+        "floor": "fit_passes",
+        "proposed_value": 9000,
+        "reason": "Demonstrate the operator decision path."
+      },
+      "campaign": "census",
+      "label": "Request a signed floor decision",
+      "response": {
+        "asked_at": 1796657660.4608045,
+        "deadline": null,
+        "floor": "fit_passes",
+        "kind": "waiver",
+        "paused": true,
+        "payload": {
+          "bound": 9000,
+          "campaign": "e2c673fde59a787ce962a1ebf14ea9acde3217c73c3f1bf56380eb1a22996ccc",
+          "floor": "fit_passes",
+          "profile_digest": "f9ae1b5f7bc34cdd992909ab5b63b2c1db9c685efcd2663ac58112770e95aa24",
+          "reason": "Demonstrate the operator decision path.",
+          "scope": "campaign"
+        },
+        "prior_phase": "prior",
+        "proposed_value": 9000,
+        "reason": "Demonstrate the operator decision path."
+      },
+      "section": "designs",
+      "tool": "request_waiver"
+    },
+    {
+      "arguments": {
+        "action": "prior",
+        "expected_revision": 7,
+        "settings": {}
+      },
+      "campaign": "census",
+      "label": "Close the prior stage",
+      "response": {
+        "actions": [
+          "enumerate"
+        ],
+        "best_by_stage": {
+          "propose_design": {
+            "score": 0
+          }
+        },
+        "budget": {
+          "cpu_count": 1,
+          "gpu_count": 0,
+          "wall_seconds": 3600
+        },
+        "capture_attempts": 0,
+        "codec": "native",
+        "codecs": [
+          "native",
+          "adjacent-differences-v1"
+        ],
+        "dimension": 4,
+        "draws": 1,
+        "driver": "marvin",
+        "frozen_recipe": null,
+        "launch_recipe": null,
+        "live_iterations": 0,
+        "measured_seconds": {
+          "actions_wall": 1.0651111459992535,
+          "allocated_cpu": 2.2587544918060303,
+          "allocated_gpu": 0.0,
+          "cpu": 0.9372209369999999,
+          "cpu_complete": true,
+          "gpu": 0.0
+        },
+        "mode": "qualification",
+        "pause": null,
+        "pending": null,
+        "phase": "enumerate",
+        "prompt_receipt": {
+          "always_loaded_tokens": 4000,
+          "sha256": {
+            "FLOWTTD_REFERENCE.md": "88d505ffa1ff84ed9dbb93cf503c644971422f3276e1215da1db880afa7fb4c8",
+            "MARVIN.md": "aaba66f21e212bf8570e3bd0aa8eba5e7e13e0c34b609f6bf3eccf31af408599",
+            "floors.json": "23461282f1020c7dc15159d4b8c1c79ec72bb95c9628bb5d329968990ed7aa96"
+          },
+          "tokenizer": "cl100k_base"
+        },
+        "protocol": 6,
+        "public_certificate_count": 0,
+        "public_certificates": [],
+        "report_figures": null,
+        "results": {
+          "prior": {
+            "complete": true
+          }
+        },
+        "revision": 8,
+        "stop_reason": null
+      },
+      "section": "opening",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "enumerate",
+        "expected_revision": 8,
+        "settings": {}
+      },
+      "campaign": "census",
+      "label": "Verify every labelled two-by-two matrix",
+      "response": {
+        "actions": [],
+        "best_by_stage": {
+          "enumerate": {
+            "score": 2
+          },
+          "propose_design": {
+            "score": 0
+          }
+        },
+        "budget": {
+          "cpu_count": 1,
+          "gpu_count": 0,
+          "wall_seconds": 3600
+        },
+        "capture_attempts": 0,
+        "codec": "native",
+        "codecs": [
+          "native",
+          "adjacent-differences-v1"
+        ],
+        "dimension": 4,
+        "draws": 17,
+        "driver": "marvin",
+        "frozen_recipe": null,
+        "launch_recipe": null,
+        "live_iterations": 0,
+        "measured_seconds": {
+          "actions_wall": 2.5524020419998124,
+          "allocated_cpu": 2.607940196990967,
+          "allocated_gpu": 0.0,
+          "cpu": 2.257801486,
+          "cpu_complete": true,
+          "gpu": 0.0
+        },
+        "mode": "qualification",
+        "pause": null,
+        "pending": null,
+        "phase": "enumerated",
+        "prompt_receipt": {
+          "always_loaded_tokens": 4000,
+          "sha256": {
+            "FLOWTTD_REFERENCE.md": "88d505ffa1ff84ed9dbb93cf503c644971422f3276e1215da1db880afa7fb4c8",
+            "MARVIN.md": "aaba66f21e212bf8570e3bd0aa8eba5e7e13e0c34b609f6bf3eccf31af408599",
+            "floors.json": "23461282f1020c7dc15159d4b8c1c79ec72bb95c9628bb5d329968990ed7aa96"
+          },
+          "tokenizer": "cl100k_base"
+        },
+        "protocol": 6,
+        "public_certificate_count": 8,
+        "public_certificates": [
+          {
+            "flowttd_result": false,
+            "origin": "optimizer",
+            "raw_valid": true,
+            "recipe": "exact",
+            "repair_changed": false,
+            "repair_reason": "unchanged",
+            "revision": 8,
+            "score": 2,
+            "stage": "enumerate"
+          },
+          {
+            "flowttd_result": false,
+            "origin": "optimizer",
+            "raw_valid": true,
+            "recipe": "exact",
+            "repair_changed": false,
+            "repair_reason": "unchanged",
+            "revision": 8,
+            "score": 2,
+            "stage": "enumerate"
+          },
+          {
+            "flowttd_result": false,
+            "origin": "optimizer",
+            "raw_valid": true,
+            "recipe": "exact",
+            "repair_changed": false,
+            "repair_reason": "unchanged",
+            "revision": 8,
+            "score": 2,
+            "stage": "enumerate"
+          },
+          {
+            "flowttd_result": false,
+            "origin": "optimizer",
+            "raw_valid": true,
+            "recipe": "exact",
+            "repair_changed": false,
+            "repair_reason": "unchanged",
+            "revision": 8,
+            "score": 2,
+            "stage": "enumerate"
+          },
+          {
+            "flowttd_result": false,
+            "origin": "optimizer",
+            "raw_valid": true,
+            "recipe": "exact",
+            "repair_changed": false,
+            "repair_reason": "unchanged",
+            "revision": 8,
+            "score": 2,
+            "stage": "enumerate"
+          },
+          {
+            "flowttd_result": false,
+            "origin": "optimizer",
+            "raw_valid": true,
+            "recipe": "exact",
+            "repair_changed": false,
+            "repair_reason": "unchanged",
+            "revision": 8,
+            "score": 2,
+            "stage": "enumerate"
+          },
+          {
+            "flowttd_result": false,
+            "origin": "optimizer",
+            "raw_valid": true,
+            "recipe": "exact",
+            "repair_changed": false,
+            "repair_reason": "unchanged",
+            "revision": 8,
+            "score": 2,
+            "stage": "enumerate"
+          },
+          {
+            "flowttd_result": false,
+            "origin": "optimizer",
+            "raw_valid": true,
+            "recipe": "exact",
+            "repair_changed": false,
+            "repair_reason": "unchanged",
+            "revision": 8,
+            "score": 2,
+            "stage": "enumerate"
+          }
+        ],
+        "report_figures": {
+          "bins": {
+            "boosting": 4,
+            "capture": 1
+          },
+          "directory": "figures/revision-9",
+          "revision": 9
+        },
+        "results": {
+          "enumerate": {
+            "complete": true,
+            "evaluations": 16,
+            "reason": "exhaustive"
+          },
+          "prior": {
+            "complete": true
+          }
+        },
+        "revision": 9,
+        "stop_reason": "exact_enumeration"
+      },
+      "section": "opening",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "index": 0
+      },
+      "campaign": "census",
+      "label": "Read a certificate receipt",
+      "response": {
+        "flowttd_result": false,
+        "independently_checked": true,
+        "index": 0,
+        "origin": "optimizer",
+        "raw_valid": true,
+        "recipe": "exact",
+        "repair_changed": false,
+        "repair_reason": "unchanged",
+        "revision": 8,
+        "score": 2,
+        "stage": "enumerate",
+        "verified": true
+      },
+      "section": "opening",
+      "tool": "read_certificate"
+    },
+    {
+      "arguments": {},
+      "campaign": "census",
+      "label": "Read measured yields",
+      "response": {
+        "streams": [
+          {
+            "best_of_k": null,
+            "best_of_k_cs": null,
+            "complete_blocks": 0,
+            "cpu_seconds": 0.10861575099999998,
+            "draws": 1,
+            "gpu_seconds": 0.0,
+            "k": 8,
+            "partial_block_draws": 1,
+            "recipe": "direct",
+            "seconds": 0.10937578799985204,
+            "stage": "propose_design",
+            "top_entries": 1,
+            "top_entries_per_second": 9.142791272976728,
+            "top_fraction": 1.0,
+            "yield_cs": [
+              0.0,
+              1.0
+            ]
+          },
+          {
+            "best_of_k": 2,
+            "best_of_k_cs": [
+              -1,
+              100000
+            ],
+            "complete_blocks": 2,
+            "cpu_seconds": 0.187788605,
+            "draws": 16,
+            "gpu_seconds": 0.0,
+            "k": 8,
+            "partial_block_draws": 0,
+            "recipe": "exact",
+            "seconds": 0.3477558080003291,
+            "stage": "enumerate",
+            "top_entries": 15,
+            "top_entries_per_second": 43.13371525339356,
+            "top_fraction": 0.9375,
+            "yield_cs": [
+              0.31962400488517706,
+              1.0
+            ]
+          },
+          {
+            "best_of_k": null,
+            "best_of_k_cs": null,
+            "complete_blocks": 0,
+            "cpu_seconds": 0.6199505299999999,
+            "draws": 0,
+            "gpu_seconds": 0.0,
+            "k": 8,
+            "partial_block_draws": 0,
+            "recipe": "direct",
+            "seconds": 0.7414390789999743,
+            "stage": "analyze",
+            "top_entries": 0,
+            "top_entries_per_second": 0.0,
+            "top_fraction": null,
+            "yield_cs": null
+          },
+          {
+            "best_of_k": null,
+            "best_of_k_cs": null,
+            "complete_blocks": 0,
+            "cpu_seconds": 0.11473834399999999,
+            "draws": 0,
+            "gpu_seconds": 0.0,
+            "k": 8,
+            "partial_block_draws": 0,
+            "recipe": "direct",
+            "seconds": 0.11823776799974439,
+            "stage": "evaluate_design",
+            "top_entries": 0,
+            "top_entries_per_second": 0.0,
+            "top_fraction": null,
+            "yield_cs": null
+          },
+          {
+            "best_of_k": null,
+            "best_of_k_cs": null,
+            "complete_blocks": 0,
+            "cpu_seconds": 0.093916312,
+            "draws": 0,
+            "gpu_seconds": 0.0,
+            "k": 8,
+            "partial_block_draws": 0,
+            "recipe": "44136fa355b3678a",
+            "seconds": 0.09605851099968277,
+            "stage": "prior",
+            "top_entries": 0,
+            "top_entries_per_second": 0.0,
+            "top_fraction": null,
+            "yield_cs": null
+          },
+          {
+            "best_of_k": null,
+            "best_of_k_cs": null,
+            "complete_blocks": 0,
+            "cpu_seconds": 1.1327919440000003,
+            "draws": 0,
+            "gpu_seconds": 0.0,
+            "k": 8,
+            "partial_block_draws": 0,
+            "recipe": "figures",
+            "seconds": 1.1395350880002297,
+            "stage": "report",
+            "top_entries": 0,
+            "top_entries_per_second": 0.0,
+            "top_fraction": null,
+            "yield_cs": null
+          }
+        ]
+      },
+      "section": "opening",
+      "tool": "read_yields"
+    },
+    {
+      "arguments": {
+        "action": "prior",
+        "expected_revision": 0,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Start the larger space",
+      "response": {
+        "actions": [
+          "pilot",
+          "codec"
+        ],
+        "best_by_stage": {},
+        "budget": {
+          "cpu_count": 1,
+          "gpu_count": 0,
+          "wall_seconds": 3600
+        },
+        "capture_attempts": 0,
+        "codec": "native",
+        "codecs": [
+          "native",
+          "adjacent-differences-v1"
+        ],
+        "dimension": 25,
+        "draws": 0,
+        "driver": "marvin",
+        "frozen_recipe": null,
+        "launch_recipe": null,
+        "live_iterations": 0,
+        "measured_seconds": {
+          "actions_wall": 0.10430884499965032,
+          "allocated_cpu": 0.18590021133422852,
+          "allocated_gpu": 0.0,
+          "cpu": 0.096193442,
+          "cpu_complete": true,
+          "gpu": 0.0
+        },
+        "mode": "qualification",
+        "pause": null,
+        "pending": null,
+        "phase": "pilot",
+        "prompt_receipt": {
+          "always_loaded_tokens": 4000,
+          "sha256": {
+            "FLOWTTD_REFERENCE.md": "88d505ffa1ff84ed9dbb93cf503c644971422f3276e1215da1db880afa7fb4c8",
+            "MARVIN.md": "aaba66f21e212bf8570e3bd0aa8eba5e7e13e0c34b609f6bf3eccf31af408599",
+            "floors.json": "23461282f1020c7dc15159d4b8c1c79ec72bb95c9628bb5d329968990ed7aa96"
+          },
+          "tokenizer": "cl100k_base"
+        },
+        "protocol": 6,
+        "public_certificate_count": 0,
+        "public_certificates": [],
+        "report_figures": null,
+        "results": {
+          "prior": {
+            "complete": true
+          }
+        },
+        "revision": 1,
+        "stop_reason": null
+      },
+      "section": "pilot",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "codec",
+        "expected_revision": 1,
+        "settings": {
+          "name": "adjacent-differences-v1"
+        }
+      },
+      "campaign": "calibration",
+      "label": "Change encoding before the pilot",
+      "response": {
+        "actions": [
+          "pilot",
+          "codec"
+        ],
+        "best_by_stage": {},
+        "budget": {
+          "cpu_count": 1,
+          "gpu_count": 0,
+          "wall_seconds": 3600
+        },
+        "capture_attempts": 0,
+        "codec": "adjacent-differences-v1",
+        "codecs": [
+          "native",
+          "adjacent-differences-v1"
+        ],
+        "dimension": 25,
+        "draws": 0,
+        "driver": "marvin",
+        "frozen_recipe": null,
+        "launch_recipe": null,
+        "live_iterations": 0,
+        "measured_seconds": {
+          "actions_wall": 0.21971413499977643,
+          "allocated_cpu": 0.3117339611053467,
+          "allocated_gpu": 0.0,
+          "cpu": 0.209467884,
+          "cpu_complete": true,
+          "gpu": 0.0
+        },
+        "mode": "qualification",
+        "pause": null,
+        "pending": null,
+        "phase": "pilot",
+        "prompt_receipt": {
+          "always_loaded_tokens": 4000,
+          "sha256": {
+            "FLOWTTD_REFERENCE.md": "88d505ffa1ff84ed9dbb93cf503c644971422f3276e1215da1db880afa7fb4c8",
+            "MARVIN.md": "aaba66f21e212bf8570e3bd0aa8eba5e7e13e0c34b609f6bf3eccf31af408599",
+            "floors.json": "23461282f1020c7dc15159d4b8c1c79ec72bb95c9628bb5d329968990ed7aa96"
+          },
+          "tokenizer": "cl100k_base"
+        },
+        "protocol": 6,
+        "public_certificate_count": 0,
+        "public_certificates": [],
+        "report_figures": null,
+        "results": {
+          "codec": {
+            "complete": true
+          },
+          "prior": {
+            "complete": true
+          }
+        },
+        "revision": 2,
+        "stop_reason": null
+      },
+      "section": "learnability",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "pilot",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Read the registered pilot settings and price",
+      "response": {
+        "action": "pilot",
+        "budget": {
+          "available_seconds": 36.0,
+          "bucket": "pilot",
+          "pilot_kernel_estimate": null,
+          "unit": "seconds"
+        },
+        "floors": {
+          "chance_valid_min": 1000,
+          "enumerate_multiple": 10,
+          "evaluations_min": 200
+        },
+        "revision": 2,
+        "settings": {
+          "chance_objects": 1000,
+          "evaluations": 200
+        },
+        "smac3": null
+      },
+      "section": "pilot",
+      "tool": "preview_discovery"
+    },
+    {
+      "arguments": {
+        "action": "fit",
+        "expected_revision": 2
+      },
+      "campaign": "calibration",
+      "label": "Request advice before fitting is legal",
+      "response": {
+        "error": "ValueError: stale or out-of-stage advice request",
+        "escalation": false
+      },
+      "section": "fit",
+      "tool": "suggest_discovery_recipe"
+    },
+    {
+      "arguments": {
+        "action": "acquire",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Attempt acquire before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit acquire",
+        "escalation": false
+      },
+      "section": "acquire",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "learnability",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Attempt learnability before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit learnability",
+        "escalation": false
+      },
+      "section": "learnability",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "fit",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Attempt fit before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit fit",
+        "escalation": false
+      },
+      "section": "fit",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "refit",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Attempt refit before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit refit",
+        "escalation": false
+      },
+      "section": "fit",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "screen",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Attempt screen before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit screen",
+        "escalation": false
+      },
+      "section": "screen",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "recipe",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Attempt recipe before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit recipe",
+        "escalation": false
+      },
+      "section": "screen",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "capture",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Attempt capture before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit capture",
+        "escalation": false
+      },
+      "section": "capture",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "group_probe",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Attempt group_probe before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit group_probe",
+        "escalation": false
+      },
+      "section": "live",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "trial",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Attempt trial before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit trial",
+        "escalation": false
+      },
+      "section": "live",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "move_trial",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Attempt move_trial before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit move_trial",
+        "escalation": false
+      },
+      "section": "live",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "live",
+        "expected_revision": 2,
+        "settings": {
+          "iterations": 250
+        }
+      },
+      "campaign": "calibration",
+      "label": "Attempt live before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit live",
+        "escalation": false
+      },
+      "section": "live",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "live",
+        "expected_revision": 2,
+        "settings": {
+          "iterations": 250
+        }
+      },
+      "campaign": "calibration",
+      "label": "Attempt live before its prerequisites",
+      "response": {
+        "error": "ValueError: stage pilot does not permit live",
+        "escalation": false
+      },
+      "section": "live",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "pilot",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "calibration",
+      "label": "Run the registered cost calibration",
+      "response": {
+        "actions": [],
+        "best_by_stage": {
+          "pilot": {
+            "score": 48
+          }
+        },
+        "budget": {
+          "cpu_count": 1,
+          "gpu_count": 0,
+          "wall_seconds": 3600
+        },
+        "capture_attempts": 0,
+        "codec": "adjacent-differences-v1",
+        "codecs": [
+          "native",
+          "adjacent-differences-v1"
+        ],
+        "dimension": 25,
+        "draws": 1000,
+        "driver": "marvin",
+        "frozen_recipe": null,
+        "launch_recipe": null,
+        "live_iterations": 0,
+        "measured_seconds": {
+          "actions_wall": 11.40162146900002,
+          "allocated_cpu": 10.636535882949829,
+          "allocated_gpu": 0.0,
+          "cpu": 8.54608733,
+          "cpu_complete": true,
+          "gpu": 0.0
+        },
+        "mode": "qualification",
+        "pause": null,
+        "pending": null,
+        "phase": "budget_review",
+        "prompt_receipt": {
+          "always_loaded_tokens": 4000,
+          "sha256": {
+            "FLOWTTD_REFERENCE.md": "88d505ffa1ff84ed9dbb93cf503c644971422f3276e1215da1db880afa7fb4c8",
+            "MARVIN.md": "aaba66f21e212bf8570e3bd0aa8eba5e7e13e0c34b609f6bf3eccf31af408599",
+            "floors.json": "23461282f1020c7dc15159d4b8c1c79ec72bb95c9628bb5d329968990ed7aa96"
+          },
+          "tokenizer": "cl100k_base"
+        },
+        "protocol": 6,
+        "public_certificate_count": 0,
+        "public_certificates": [],
+        "report_figures": {
+          "bins": {
+            "boosting": 12,
+            "capture": 1
+          },
+          "directory": "figures/revision-3",
+          "revision": 3
+        },
+        "results": {
+          "codec": {
+            "complete": true
+          },
+          "pilot": {
+            "complete": false,
+            "evaluations": 1000,
+            "reason": "estimated_insufficient_budget"
+          },
+          "prior": {
+            "complete": true
+          }
+        },
+        "revision": 3,
+        "stop_reason": "estimated_insufficient_budget"
+      },
+      "section": "pilot",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "limit": 1,
+        "offset": 0,
+        "stage": "report"
+      },
+      "campaign": "calibration",
+      "label": "Read the first available report bin",
+      "response": {
+        "next_offset": 1,
+        "offset": 0,
+        "rows": [
+          {
+            "figure": "capture",
+            "lower": -0.5,
+            "pull": null,
+            "reference_count": 0.0,
+            "reference_fraction": null,
+            "reference_sigma": null,
+            "sample_count": 0.0,
+            "sample_fraction": null,
+            "sample_sigma": null,
+            "series": "capture",
+            "upper": 0.5
+          }
+        ],
+        "stage": "report",
+        "total": 13
+      },
+      "section": "report",
+      "tool": "read_history"
+    },
+    {
+      "arguments": {
+        "action": "prior",
+        "expected_revision": 0,
+        "settings": {}
+      },
+      "campaign": "stage-examples",
+      "label": "Close the empty prior for the eight-by-eight example",
+      "response": {
+        "actions": [
+          "pilot",
+          "codec"
+        ],
+        "best_by_stage": {},
+        "budget": {
+          "cpu_count": 1,
+          "gpu_count": 0,
+          "wall_seconds": 3600
+        },
+        "capture_attempts": 0,
+        "codec": "native",
+        "codecs": [
+          "native",
+          "adjacent-differences-v1"
+        ],
+        "dimension": 64,
+        "draws": 0,
+        "driver": "marvin",
+        "frozen_recipe": null,
+        "launch_recipe": null,
+        "live_iterations": 0,
+        "measured_seconds": {
+          "actions_wall": 0.09804920200076594,
+          "allocated_cpu": 0.14630842208862305,
+          "allocated_gpu": 0.0,
+          "cpu": 0.095795454,
+          "cpu_complete": true,
+          "gpu": 0.0
+        },
+        "mode": "qualification",
+        "pause": null,
+        "pending": null,
+        "phase": "pilot",
+        "prompt_receipt": {
+          "always_loaded_tokens": 4000,
+          "sha256": {
+            "FLOWTTD_REFERENCE.md": "88d505ffa1ff84ed9dbb93cf503c644971422f3276e1215da1db880afa7fb4c8",
+            "MARVIN.md": "aaba66f21e212bf8570e3bd0aa8eba5e7e13e0c34b609f6bf3eccf31af408599",
+            "floors.json": "23461282f1020c7dc15159d4b8c1c79ec72bb95c9628bb5d329968990ed7aa96"
+          },
+          "tokenizer": "cl100k_base"
+        },
+        "protocol": 6,
+        "public_certificate_count": 0,
+        "public_certificates": [],
+        "report_figures": null,
+        "results": {
+          "prior": {
+            "complete": true
+          }
+        },
+        "revision": 1,
+        "stop_reason": null
+      },
+      "section": "opening",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "pilot",
+        "expected_revision": 1,
+        "settings": {}
+      },
+      "campaign": "stage-examples",
+      "label": "Quote the chance sample for the eight-by-eight example",
+      "response": {
+        "action": "pilot",
+        "budget": {
+          "available_seconds": 36.0,
+          "bucket": "pilot",
+          "pilot_kernel_estimate": null,
+          "unit": "seconds"
+        },
+        "floors": {
+          "chance_valid_min": 1000,
+          "enumerate_multiple": 10,
+          "evaluations_min": 200
+        },
+        "revision": 1,
+        "settings": {
+          "chance_objects": 1000,
+          "evaluations": 200
+        },
+        "smac3": null
+      },
+      "section": "pilot",
+      "tool": "preview_discovery"
+    },
+    {
+      "arguments": {
+        "action": "acquire",
+        "expected_revision": 1,
+        "settings": {}
+      },
+      "campaign": "stage-examples",
+      "label": "Quote the training and held-out sets in a supplied data phase",
+      "response": {
+        "action": "acquire",
+        "budget": {
+          "available_seconds": 648.0,
+          "bucket": "data",
+          "pilot_kernel_estimate": null,
+          "unit": "seconds"
+        },
+        "floors": {
+          "chance_quantile": 0.9,
+          "elite_fraction": 0.25,
+          "elite_fraction_fixed": true,
+          "elite_reference_min": 2000,
+          "elite_reference_runs_min": 1000,
+          "holdout_fraction": 0.1,
+          "holdout_min": 500,
+          "reference_per_run_max": 2,
+          "run_evaluations_min": 200,
+          "run_evaluations_per_site": 20,
+          "run_fraction_max": 0.1,
+          "train_per_run_max": 10,
+          "training_min": 10000,
+          "training_per_site": 200
+        },
+        "revision": 1,
+        "settings": {
+          "elite_reference_size": 2000,
+          "evaluations_per_root": 1280,
+          "holdout_size": 1280,
+          "optimizer": "OnePlusOne",
+          "share": 0.18,
+          "training_size": 12800
+        },
+        "smac3": null
+      },
+      "section": "acquire",
+      "tool": "preview_discovery"
+    },
+    {
+      "arguments": {
+        "action": "learnability",
+        "expected_revision": 1,
+        "settings": {}
+      },
+      "campaign": "stage-examples",
+      "label": "Measure score ranking on two constructed matrix families",
+      "response": {
+        "actions": [
+          "fit",
+          "codec"
+        ],
+        "best_by_stage": {},
+        "budget": {
+          "cpu_count": 1,
+          "gpu_count": 0,
+          "wall_seconds": 3600
+        },
+        "capture_attempts": 0,
+        "codec": "native",
+        "codecs": [
+          "native",
+          "adjacent-differences-v1"
+        ],
+        "dimension": 64,
+        "draws": 0,
+        "driver": "marvin",
+        "frozen_recipe": null,
+        "launch_recipe": null,
+        "live_iterations": 0,
+        "measured_seconds": {
+          "actions_wall": 1.9669431400016038,
+          "allocated_cpu": 3.0621337890625,
+          "allocated_gpu": 0.0,
+          "cpu": 1.9383915739999997,
+          "cpu_complete": true,
+          "gpu": 0.0
+        },
+        "mode": "qualification",
+        "pause": null,
+        "pending": null,
+        "phase": "fit",
+        "prompt_receipt": {
+          "always_loaded_tokens": 4000,
+          "sha256": {
+            "FLOWTTD_REFERENCE.md": "88d505ffa1ff84ed9dbb93cf503c644971422f3276e1215da1db880afa7fb4c8",
+            "MARVIN.md": "aaba66f21e212bf8570e3bd0aa8eba5e7e13e0c34b609f6bf3eccf31af408599",
+            "floors.json": "23461282f1020c7dc15159d4b8c1c79ec72bb95c9628bb5d329968990ed7aa96"
+          },
+          "tokenizer": "cl100k_base"
+        },
+        "protocol": 6,
+        "public_certificate_count": 0,
+        "public_certificates": [],
+        "report_figures": null,
+        "results": {
+          "acquire": {
+            "complete": true
+          },
+          "learnability": {
+            "complete": true,
+            "correlation": 1.0,
+            "heldout_rows": 16,
+            "interval": [
+              1.0,
+              1.0
+            ],
+            "shuffled_correlation": 0.06901970379677909,
+            "train_rows": 32,
+            "warning": null
+          },
+          "prior": {
+            "complete": true
+          }
+        },
+        "revision": 2,
+        "stop_reason": null
+      },
+      "section": "learnability",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "fit",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "stage-examples",
+      "label": "Quote a fit on the constructed corpus",
+      "response": {
+        "action": "fit",
+        "budget": {
+          "available_seconds": 540.0,
+          "bucket": "fit",
+          "pilot_kernel_estimate": null,
+          "unit": "seconds"
+        },
+        "floors": {
+          "batch_default": 128,
+          "batch_fraction_max": 0.1,
+          "batch_min": 64,
+          "checkpoint_selection": [
+            "heldout_loss",
+            "small_probe"
+          ],
+          "fit_passes": 10000,
+          "lr_default": 0.0001,
+          "refit_passes": 1000,
+          "validation_block_min": 64
+        },
+        "revision": 2,
+        "settings": {
+          "backend": "transformer",
+          "batch_size": 128,
+          "block_updates": 64,
+          "depth": 2,
+          "heads": 8,
+          "lr": 0.0001,
+          "model": "sequence_attention",
+          "updates": 1000000,
+          "width": 256
+        },
+        "smac3": null
+      },
+      "section": "fit",
+      "tool": "preview_discovery"
+    },
+    {
+      "arguments": {
+        "action": "screen",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "stage-examples",
+      "label": "Quote the radius sweep in a supplied screen phase",
+      "response": {
+        "action": "screen",
+        "budget": {
+          "available_seconds": 144.0,
+          "bucket": "sampling",
+          "pilot_kernel_estimate": null,
+          "unit": "seconds"
+        },
+        "floors": {
+          "local_move_default": "none",
+          "probe_draws": 32,
+          "radius_criterion": "novel_best_child_at_least_parent",
+          "radius_grid": [
+            0.05,
+            0.1,
+            0.15,
+            0.2,
+            0.3,
+            0.45,
+            0.65
+          ],
+          "radius_sweep_arms": [
+            "learned",
+            "zero_field",
+            "random_edit"
+          ],
+          "radius_sweep_children": 8,
+          "radius_sweep_parents": 200,
+          "radius_sweep_required": true,
+          "step_check": {
+            "draws_min": 2048,
+            "histogram_distance_max": 0.02,
+            "rule": "point_estimate"
+          },
+          "steps_default_max": 100,
+          "steps_min": 64
+        },
+        "revision": 2,
+        "settings": {
+          "children": 8,
+          "constraints": {},
+          "draws": 32,
+          "local_move": "none",
+          "parents": 200,
+          "radius": null,
+          "radius_grid": [
+            0.05,
+            0.1,
+            0.15,
+            0.2,
+            0.3,
+            0.45,
+            0.65
+          ],
+          "resolution_draws": 2048,
+          "sampler": "categorical",
+          "steps": 64
+        },
+        "smac3": null
+      },
+      "section": "screen",
+      "tool": "preview_discovery"
+    },
+    {
+      "arguments": {
+        "action": "recipe",
+        "expected_revision": 2,
+        "settings": {}
+      },
+      "campaign": "stage-examples",
+      "label": "Commit the supplied screen geometry",
+      "response": {
+        "actions": [
+          "capture",
+          "refit",
+          "codec",
+          "recipe"
+        ],
+        "best_by_stage": {},
+        "budget": {
+          "cpu_count": 1,
+          "gpu_count": 0,
+          "wall_seconds": 3600
+        },
+        "capture_attempts": 0,
+        "codec": "native",
+        "codecs": [
+          "native",
+          "adjacent-differences-v1"
+        ],
+        "dimension": 64,
+        "draws": 0,
+        "driver": "marvin",
+        "frozen_recipe": null,
+        "launch_recipe": {
+          "constraints": {},
+          "local_move": "none",
+          "radius": 0.15,
+          "sampler": "categorical",
+          "steps": 64
+        },
+        "live_iterations": 0,
+        "measured_seconds": {
+          "actions_wall": 3.183685248000984,
+          "allocated_cpu": 4.955162048339844,
+          "allocated_gpu": 0.0,
+          "cpu": 3.1289203089999997,
+          "cpu_complete": true,
+          "gpu": 0.0
+        },
+        "mode": "qualification",
+        "pause": null,
+        "pending": null,
+        "phase": "capture",
+        "prompt_receipt": {
+          "always_loaded_tokens": 4000,
+          "sha256": {
+            "FLOWTTD_REFERENCE.md": "88d505ffa1ff84ed9dbb93cf503c644971422f3276e1215da1db880afa7fb4c8",
+            "MARVIN.md": "aaba66f21e212bf8570e3bd0aa8eba5e7e13e0c34b609f6bf3eccf31af408599",
+            "floors.json": "23461282f1020c7dc15159d4b8c1c79ec72bb95c9628bb5d329968990ed7aa96"
+          },
+          "tokenizer": "cl100k_base"
+        },
+        "protocol": 6,
+        "public_certificate_count": 0,
+        "public_certificates": [],
+        "report_figures": null,
+        "results": {
+          "acquire": {},
+          "fit": {
+            "complete": true
+          },
+          "learnability": {
+            "complete": true,
+            "correlation": 1.0,
+            "heldout_rows": 16,
+            "interval": [
+              1.0,
+              1.0
+            ],
+            "shuffled_correlation": 0.06901970379677909,
+            "train_rows": 32,
+            "warning": null
+          },
+          "prior": {
+            "complete": true
+          },
+          "recipe": {
+            "complete": true
+          },
+          "screen": {
+            "activity_fraction": 0.75,
+            "plausible": true,
+            "probe_radius": 0.15,
+            "resolution_pass": true,
+            "sampler": {
+              "constraints": {},
+              "local_move": "none",
+              "sampler": "categorical",
+              "steps": 64
+            }
+          }
+        },
+        "revision": 3,
+        "stop_reason": null
+      },
+      "section": "screen",
+      "tool": "advance_discovery"
+    },
+    {
+      "arguments": {
+        "action": "capture",
+        "expected_revision": 3,
+        "settings": {}
+      },
+      "campaign": "stage-examples",
+      "label": "Quote a panel at the committed geometry",
+      "response": {
+        "action": "capture",
+        "budget": {
+          "available_seconds": 288.0,
+          "bucket": "capture",
+          "pilot_kernel_estimate": null,
+          "unit": "seconds"
+        },
+        "floors": {
+          "activity_fraction": 0.5,
+          "alpha": 0.05,
+          "bin_expected_count_min": 5,
+          "bins_max": 12,
+          "copy_fraction_max": 0.2,
+          "distinct_class_fraction_min": 0.2,
+          "escalation_after_failed_panels": 2,
+          "mmd_features": "rewards",
+          "or_better": {
+            "description": "The upper-tail deficit is within the reference resampling range and the excess exceeds the deficit.",
+            "rule": "resampled_upper_tail_deficit"
+          },
+          "packing_rms": {
+            "boundary": "inclusive",
+            "copy_against": "all_training_designs",
+            "denominator": "all_panel_draws",
+            "distinct": "greedy_representatives_in_ascending_verified_key_order",
+            "metric": "minimum_rms_per_sphere",
+            "symmetry": "sphere_permutations_and_signed_axis_permutations_about_cube_center",
+            "tolerance": "1/1000"
+          },
+          "panel_draws": 512,
+          "parent_sampling": "uniform_without_replacement",
+          "plausibility_role": "report_only",
+          "reference": "heldout_elite_same_threshold",
+          "reference_runs_min": 20,
+          "resamples": 400,
+          "statistics": [
+            "binned_rewards",
+            "mmd_rewards",
+            "upper_tail_deficit"
+          ],
+          "validity_min": 0.9
+        },
+        "revision": 3,
+        "settings": {
+          "draws": 512
+        },
+        "smac3": null
+      },
+      "section": "capture",
+      "tool": "preview_discovery"
+    },
+    {
+      "arguments": {
+        "object": {
+          "matrix": [
+            [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            [
+              1,
+              -1,
+              1,
+              -1,
+              1,
+              -1,
+              1,
+              -1
+            ],
+            [
+              1,
+              1,
+              -1,
+              -1,
+              1,
+              1,
+              -1,
+              -1
+            ],
+            [
+              1,
+              -1,
+              -1,
+              1,
+              1,
+              -1,
+              -1,
+              1
+            ],
+            [
+              1,
+              1,
+              1,
+              1,
+              -1,
+              -1,
+              -1,
+              -1
+            ],
+            [
+              1,
+              -1,
+              1,
+              -1,
+              -1,
+              1,
+              -1,
+              1
+            ],
+            [
+              1,
+              1,
+              -1,
+              -1,
+              -1,
+              -1,
+              1,
+              1
+            ],
+            [
+              1,
+              -1,
+              -1,
+              1,
+              -1,
+              1,
+              1,
+              -1
+            ]
+          ]
+        },
+        "reason": "The rows of the order-eight Sylvester matrix are orthogonal.",
+        "source": "recalled"
+      },
+      "campaign": "known-witness",
+      "label": "Submit the known Sylvester matrix in a separate prior phase",
+      "response": {
+        "added": false,
+        "certificate": {
+          "attribution": "proposed by Marvin",
+          "flowttd_result": false,
+          "origin": "marvin",
+          "raw_valid": true,
+          "recipe": "direct",
+          "repair_changed": false,
+          "repair_reason": "unchanged",
+          "revision": 1,
+          "score": 4096,
+          "source": "recalled",
+          "stage": "propose_design"
+        },
+        "class_key": "1,1,1,1,1,1,1,1;1,-1,1,-1,1,-1,1,-1;1,1,-1,-1,1,1,-1,-1;1,-1,-1,1,1,-1,-1,1;1,1,1,1,-1,-1,-1,-1;1,-1,1,-1,-1,1,-1,1;1,1,-1,-1,-1,-1,1,1;1,-1,-1,1,-1,1,1,-1",
+        "cost_seconds": 0.1226121570007308,
+        "nearest": [],
+        "rank": 1,
+        "reason": "elite threshold unavailable; staged for data selection",
+        "rewards": {
+          "absolute_determinant": 4096
+        },
+        "staged": true,
+        "valid": true
+      },
+      "section": "designs",
+      "tool": "propose_design"
+    },
+    {
+      "arguments": {
+        "index": 0
+      },
+      "campaign": "known-witness",
+      "label": "Read the marvin-proposed determinant witness",
+      "response": {
+        "attribution": "proposed by Marvin",
+        "flowttd_result": false,
+        "independently_checked": true,
+        "index": 0,
+        "origin": "marvin",
+        "raw_valid": true,
+        "recipe": "direct",
+        "repair_changed": false,
+        "repair_reason": "unchanged",
+        "revision": 1,
+        "score": 4096,
+        "source": "recalled",
+        "stage": "propose_design",
+        "verified": true
+      },
+      "section": "designs",
+      "tool": "read_certificate"
+    }
+  ],
+  "contracts": {
+    "calibration": {
+      "budget": {
+        "cpu_count": 1,
+        "gpu_count": 0,
+        "wall_seconds": 3600
+      },
+      "constraints": {
+        "sign_entries": true
+      },
+      "design_type": {
+        "equivalence": "labelled",
+        "name": "sign-determinant",
+        "order": 5
+      },
+      "discovery_protocol": 6,
+      "score": {
+        "bounds": [
+          -1,
+          100000
+        ],
+        "direction": "maximize",
+        "invalid": -1,
+        "name": "absolute_determinant"
+      },
+      "target": 1000,
+      "verifier": {
+        "name": "integer-sign-determinant-v1"
+      }
+    },
+    "census": {
+      "budget": {
+        "cpu_count": 1,
+        "gpu_count": 0,
+        "wall_seconds": 3600
+      },
+      "constraints": {
+        "sign_entries": true
+      },
+      "design_type": {
+        "equivalence": "labelled",
+        "name": "sign-determinant",
+        "order": 2
+      },
+      "discovery_protocol": 6,
+      "score": {
+        "bounds": [
+          -1,
+          100000
+        ],
+        "direction": "maximize",
+        "invalid": -1,
+        "name": "absolute_determinant"
+      },
+      "target": 2,
+      "verifier": {
+        "name": "integer-sign-determinant-v1"
+      }
+    },
+    "known-witness": {
+      "budget": {
+        "cpu_count": 1,
+        "gpu_count": 0,
+        "wall_seconds": 3600
+      },
+      "constraints": {
+        "sign_entries": true
+      },
+      "design_type": {
+        "equivalence": "labelled",
+        "name": "sign-determinant",
+        "order": 8
+      },
+      "discovery_protocol": 6,
+      "score": {
+        "bounds": [
+          -1,
+          100000
+        ],
+        "direction": "maximize",
+        "invalid": -1,
+        "name": "absolute_determinant"
+      },
+      "target": 4096,
+      "verifier": {
+        "name": "integer-sign-determinant-v1"
+      }
+    },
+    "stage-examples": {
+      "budget": {
+        "cpu_count": 1,
+        "gpu_count": 0,
+        "wall_seconds": 3600
+      },
+      "constraints": {
+        "sign_entries": true
+      },
+      "design_type": {
+        "equivalence": "labelled",
+        "name": "sign-determinant",
+        "order": 8
+      },
+      "discovery_protocol": 6,
+      "score": {
+        "bounds": [
+          -1,
+          100000
+        ],
+        "direction": "maximize",
+        "invalid": -1,
+        "name": "absolute_determinant"
+      },
+      "target": 4096,
+      "verifier": {
+        "name": "integer-sign-determinant-v1"
+      }
+    }
+  },
+  "schemas": [
+    {
+      "description": "Inspect stage, actions, resource limits and evidence",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "inspect_discovery"
+    },
+    {
+      "description": "Read measured stage and recipe outcomes without allocating work",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "read_yields"
+    },
+    {
+      "description": "Validate a stage request and inspect the effective settings",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "expected_revision": {
+            "type": "integer"
+          },
+          "settings": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "action",
+          "expected_revision"
+        ],
+        "type": "object"
+      },
+      "name": "preview_discovery"
+    },
+    {
+      "description": "Execute one host-validated stage or block",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "expected_revision": {
+            "type": "integer"
+          },
+          "settings": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "action",
+          "expected_revision"
+        ],
+        "type": "object"
+      },
+      "name": "advance_discovery"
+    },
+    {
+      "description": "Use SMAC3 on actual trial evidence",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "fit",
+              "refit",
+              "trial",
+              "live"
+            ]
+          },
+          "expected_revision": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "suggest_discovery_recipe"
+    },
+    {
+      "description": "Read the independent check recorded at certification.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index"
+        ],
+        "type": "object"
+      },
+      "name": "read_certificate"
+    },
+    {
+      "description": "Verify one design or a list of up to sixteen. Format {\"matrix\": {\"type\": \"int\", \"shape\": [2, 2]}}. Example {\"matrix\":[[1,-1],[-1,-1]]}",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "object": {
+            "oneOf": [
+              {
+                "type": "object"
+              },
+              {
+                "items": {
+                  "type": "object"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "object",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "name": "evaluate_design"
+    },
+    {
+      "description": "Verify and propose a training design. Format {\"matrix\": {\"type\": \"int\", \"shape\": [2, 2]}}. Example {\"matrix\":[[1,-1],[-1,-1]]}",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "object": {
+            "type": "object"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "pattern",
+              "recalled"
+            ]
+          }
+        },
+        "required": [
+          "object",
+          "reason",
+          "source"
+        ],
+        "type": "object"
+      },
+      "name": "propose_design"
+    },
+    {
+      "description": "Read public representatives and their origin by page.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "detail_cursor": {
+            "additionalProperties": false,
+            "properties": {
+              "character": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "index": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "index",
+              "character"
+            ],
+            "type": "object"
+          },
+          "limit": {
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "origin": {
+            "enum": [
+              "prior",
+              "optimizer",
+              "marvin",
+              "FlowTTD",
+              null
+            ]
+          },
+          "sort": {
+            "enum": [
+              "reward",
+              "index",
+              "recent"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "read_buffer"
+    },
+    {
+      "description": "Read stage actions, iterations, or report bins.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stage": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "type": "object"
+      },
+      "name": "read_history"
+    },
+    {
+      "description": "Read a Part B section; continue at next_offset if present.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "section": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "section"
+        ],
+        "type": "object"
+      },
+      "name": "read_reference"
+    },
+    {
+      "description": "Read the mathematical adapter and verifier interface.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "section": {
+            "enum": [
+              "object",
+              "verifier",
+              "constraints",
+              "encodings"
+            ]
+          }
+        },
+        "required": [
+          "section"
+        ],
+        "type": "object"
+      },
+      "name": "read_problem"
+    },
+    {
+      "description": "Run a bounded Python calculation on the public buffer using numpy and scipy.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "name": "analyze"
+    },
+    {
+      "description": "Draw from the current flow without verification. Parent is a design or public buffer index.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "type": "object"
+              },
+              {
+                "minimum": 1,
+                "type": "integer"
+              }
+            ]
+          },
+          "radius": {
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "parent",
+          "radius"
+        ],
+        "type": "object"
+      },
+      "name": "ask_flow"
+    },
+    {
+      "description": "Pause for a mathematician's answer.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "default_if_no_answer": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "evidence",
+          "default_if_no_answer"
+        ],
+        "type": "object"
+      },
+      "name": "ask_mathematician"
+    },
+    {
+      "description": "Pause to request a signed reduction of one floor.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "floor": {
+            "type": "string"
+          },
+          "proposed_value": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "floor",
+          "proposed_value",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "name": "request_waiver"
+    }
+  ]
+}

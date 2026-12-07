@@ -1,0 +1,62 @@
+{
+  "version": 5,
+  "fit_active_min_seconds": 300,
+  "fit_active_share_min": 0.1,
+  "fit_share": 0.15,
+  "screen_share_max": 0.04,
+  "capture_share": 0.08,
+  "other_share": 0.02,
+  "reporting": {
+    "fit_active_min_seconds": {
+      "stages": [
+        "fit"
+      ],
+      "unit": "active optimizer seconds",
+      "selected": "policy",
+      "observed": "active_optimizer_seconds"
+    },
+    "fit_active_share_min": {
+      "stages": [
+        "fit"
+      ],
+      "unit": "fraction of signed wall time",
+      "selected": "policy",
+      "observed": "active_optimizer_fraction"
+    },
+    "fit_share": {
+      "stages": [
+        "fit",
+        "refit"
+      ],
+      "unit": "fraction of signed wall time",
+      "selected": "policy",
+      "observed": "bucket_fraction"
+    },
+    "screen_share_max": {
+      "stages": [
+        "screen"
+      ],
+      "unit": "fraction of signed wall time",
+      "selected": "policy",
+      "observed": "bucket_fraction"
+    },
+    "capture_share": {
+      "stages": [
+        "capture"
+      ],
+      "unit": "fraction of signed wall time",
+      "selected": "policy",
+      "observed": "bucket_fraction"
+    },
+    "other_share": {
+      "stages": [
+        "prior",
+        "codec",
+        "learnability"
+      ],
+      "unit": "fraction of signed wall time",
+      "selected": "policy",
+      "observed": "bucket_fraction"
+    }
+  }
+}

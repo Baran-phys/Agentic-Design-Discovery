@@ -1,0 +1,19 @@
+{
+  "agenticdd": 1,
+  "design_type": {
+    "name": "unit-cube-packing",
+    "count": 21,
+    "dimension": 3,
+    "equivalence": "cube-isometries-and-relabeling"
+  },
+  "verifier": {"name": "unit-cube-grid-radius-v1"},
+  "score": {
+    "name": "radius_ticks",
+    "direction": "maximize",
+    "invalid": -1,
+    "bounds": [-1, 500000000]
+  },
+  "constraints": {"min_radius_ticks": 0},
+  "target": 177162268,
+  "budget": {"wall_seconds": 86400, "cpu_count": 16, "gpu_count": 1}
+}

@@ -1,0 +1,9 @@
+{
+  "agenticdd": 1,
+  "design_type": {"name": "heilbronn-square", "count": 13, "equivalence": "square-isometries-and-relabeling"},
+  "verifier": {"name": "heilbronn-min-triangle-v1"},
+  "score": {"name": "twice_min_triangle_area", "direction": "maximize", "invalid": -1, "bounds": [-1, 100000000000000]},
+  "constraints": {},
+  "target": 5403983333822,
+  "budget": {"wall_seconds": 1800, "cpu_count": 2, "gpu_count": 0}
+}

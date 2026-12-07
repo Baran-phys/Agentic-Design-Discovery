@@ -1,0 +1,99 @@
+{
+  "_about": "Floors for a laptop run of roughly 20 to 30 minutes on a small problem. Each value replaces the registered floor of the same name; everything else stays as registered. Every histogram in the report still rests on at least 512 samples. To make your own set, copy this file, change values, and pass it with --floors FILE.",
+  "budget": {
+    "_notes": {
+      "pilot_share_max": "share of the wall time for the pilot; larger than registered because the whole run is short",
+      "data_share_default": "share for the data stage; on a small problem the optimizer runs dominate the run time, so it is larger than registered (0.18)",
+      "data_share_max": "upper limit of that share",
+      "sampling_share_max": "share for the step check and the radius sweep",
+      "capture_share": "share for the capture panel",
+      "flowttd_share_min": "share kept for FlowTTD; at these floors FlowTTD needs a few minutes",
+      "reserve_min_seconds": "time held back for the report"
+    },
+    "pilot_share_max": 0.03,
+    "data_share_default": 0.45,
+    "data_share_max": 0.6,
+    "sampling_share_max": 0.06,
+    "capture_share": 0.05,
+    "flowttd_share_min": 0.2,
+    "reserve_min_seconds": 10
+  },
+  "pilot": {
+    "_notes": {
+      "evaluations_min": "verifier calls used to time the verifier",
+      "chance_valid_min": "random designs for the chance histogram (at least 512)"
+    },
+    "evaluations_min": 100,
+    "chance_valid_min": 512
+  },
+  "data_nevergrad": {
+    "_notes": {
+      "training_min": "training designs (at least 512); registered: 10,000",
+      "training_per_site": "training designs per coordinate of the design; 1 lets training_min decide",
+      "train_per_run_max": "at most this many designs of one optimizer run are kept for training; a quarter of the kept designs pass the elite threshold, so 512 training designs need about 256 runs",
+      "reference_per_run_max": "the same for the held-out reference: about 256 runs",
+      "elite_reference_min": "held-out designs that capture is tested against (at least 512)",
+      "elite_reference_runs_min": "independent runs that must contribute to the held-out reference (64 runs of 8 designs give 512)",
+      "holdout_min": "designs held out to choose the checkpoint"
+    },
+    "training_min": 512,
+    "training_per_site": 1,
+    "train_per_run_max": 8,
+    "reference_per_run_max": 8,
+    "elite_reference_min": 512,
+    "elite_reference_runs_min": 64,
+    "holdout_min": 64
+  },
+  "flow_model": {
+    "_notes": {"width_min": "transformer width; registered: 256", "heads_min": "attention heads"},
+    "width_min": 128,
+    "width_default": 128,
+    "heads_min": 4,
+    "heads_default": 4
+  },
+  "fit": {
+    "_notes": {
+      "fit_passes": "passes over the training set in the first fit; registered: 10,000",
+      "refit_passes": "passes in each refit inside FlowTTD; registered: 1,000",
+      "batch_default": "must not exceed batch_fraction_max (10%) of the training set"
+    },
+    "fit_passes": 400,
+    "refit_passes": 20,
+    "batch_default": 32,
+    "batch_min": 16,
+    "validation_block_min": 32
+  },
+  "sampling": {
+    "_notes": {
+      "steps_min": "integration steps of the sampler",
+      "step_check": "the same draws are integrated with k and 2k steps; the reward histograms must agree",
+      "radius_grid": "noise levels tried in the radius sweep; small values matter when the reward is brittle, but below about 0.005 a child of a point set is a near-copy of its parent and the copy guard of capture rejects it",
+      "radius_sweep_parents": "parents per radius; each gets radius_sweep_children children per arm"
+    },
+    "steps_min": 16,
+    "steps_default_max": 32,
+    "step_check": {"draws_min": 512},
+    "radius_grid": [0.005, 0.01, 0.02, 0.05, 0.1, 0.3],
+    "radius_sweep_parents": 64,
+    "probe_draws": 32
+  },
+  "flowttd": {
+    "_notes": {
+      "live_iterations_min": "FlowTTD iterations; each draws groups x children = 128 designs; registered: 10,000",
+      "refit_interval": "iterations between refits on the buffer",
+      "block_default": "iterations per call, so a block holds 3,200 designs",
+      "collapse_window_children": "window of the collapse monitor"
+    },
+    "live_iterations_min": 100,
+    "refit_interval": 25,
+    "block_default": 25,
+    "block_tuning": 5,
+    "block_max": 50,
+    "collapse_window_children": 512
+  },
+  "smac3": {
+    "_notes": {"trial_iterations": "FlowTTD iterations per SMAC3 trial"},
+    "trial_iterations": 5,
+    "trusted_trials": 4
+  }
+}
