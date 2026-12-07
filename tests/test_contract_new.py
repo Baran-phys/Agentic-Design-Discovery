@@ -74,10 +74,29 @@ def test_the_clock_check_compares_the_contract_with_what_the_hosts_pilot_estimat
     assert long["needed_seconds"] > 60 and long["verdict"] == "enough", long
     assert long["recommended_seconds"] % 300 == 0 and long["recommended_seconds"] >= max(1800, long["needed_seconds"])
     assert "CLOCK CHECK" in long["text"] and "2 CPUs" in long["text"] and "long enough" in long["text"]
-    assert "6% of the clock" in long["text"] and "5%" in long["text"]  # the tutorial floors' shares, read from the campaign
+    for share in ("45% of the clock", "6%", "5%"):  # the tutorial floors' shares, read from the campaign
+        assert share in long["text"]
+    assert "more CPUs or a GPU do not shorten it" in long["text"]
     assert json.loads(out.read_text())["budget"]["wall_seconds"] == 14400  # the contract is not changed
 
     contract_new.new("heilbronn-square", {"count": 13}, wall=120, cpus=2, out=out)
     short = contract_new.clock(out)
     assert short["verdict"] == "too_short" and abs(short["needed_seconds"] - long["needed_seconds"]) < 0.5 * long["needed_seconds"]
     assert "TOO SHORT" in short["text"] and f"--wall {short['recommended_seconds']}" in short["text"]
+
+
+def test_the_clock_check_prices_the_data_stage_as_serial_work():
+    """The data stage verifies and records one design at a time; more CPUs do not shorten it.
+
+    The pilot's quote divides the data stage by the number of CPUs. Measured: 499 s where the quote said 234 s
+    with 2 CPUs. The clock check undoes the division and holds the stage against its default share of the clock.
+    """
+    quote = {"suggested_wall_seconds": 600, "screen_seconds": 10.0, "source_seconds": 47.0}
+    shares = {"sampling_share_max": 0.06, "capture_share": 0.05, "data_share_default": 0.45}
+    eight = contract_new.clock_need(quote, cpus=8, shares=shares)
+    assert eight["data_seconds"] == pytest.approx(376.0)
+    assert eight["needed_seconds"] == 1045  # 1.25 * 376 / 0.45, rounded up: the data stage binds
+    two = contract_new.clock_need({**quote, "source_seconds": 188.0}, cpus=2, shares=shares)
+    assert two["needed_seconds"] == eight["needed_seconds"]  # the same serial work, whatever the CPUs
+    small = contract_new.clock_need({**quote, "source_seconds": 4.0}, cpus=2, shares=shares)
+    assert small["needed_seconds"] == 604  # then the pilot's own total binds, with the data stage counted as serial

@@ -45,15 +45,18 @@ A reply file is JSON. Write one file per reply (`r001.json`, `r002.json`, ...) i
 
 ## Rules of the exchange
 
-1. **Only this channel.** Use the six commands and the files in `ROOT.agent/`. Do not open the campaign folder `ROOT`, its ledger or its figures, do not read the source code of the `agenticdd` package or of the problem, and do not run other `agenticdd` commands. The campaign folder holds the sealed reference set, which Marvin must never read. The host cannot prevent a program with file access from reading it; a result obtained that way is void.
-2. **Numbers come from the host.** Do your numerical work with the host's tools (`analyze`, `evaluate_design`, the stage actions), so that it is recorded. Do not compute designs in your own shell.
-3. **Waiting.** Some stages take minutes. When the output says `STILL RUNNING`, run `wait` again, with a shell timeout of ten minutes. Never send a new reply while one is being processed.
-4. **Questions to the mathematician.** Ask through the tool `ask_mathematician`, not directly. The next output then says `PAUSED` and shows your question: put it to the mathematician in the chat, in plain words, wait for the answer, and pass it on with `answer`.
-5. **The clock.** Keep replies short and do not idle. Tell the mathematician in one line what stage you are in when a stage ends; do not narrate every call.
-6. **Rejections.** When the host rejects a call, read the message, adapt and continue. `stale campaign revision` means that the revision has moved: every call that records something moves it, also `analyze` and `evaluate_design`. Call `inspect_discovery` and use the revision it shows.
+1. **You are Marvin, here, in this chat.** Do not hand Marvin to another agent, a sub-agent, a script that replies in a loop, a background job or a batch job on a cluster: the mathematician must be able to answer Marvin's questions, and every reply must be your own reasoning about what the host showed. After every output of the channel your next action is a channel command, unless the output says `PAUSED` or that the campaign has ended. Do not end your turn while the campaign runs, except to put a question of Marvin's to the mathematician.
+2. **Only this channel.** Use the six commands and the files in `ROOT.agent/`. Do not open the campaign folder `ROOT`, its ledger or its figures, do not read the source code of the `agenticdd` package or of the problem, and do not run other `agenticdd` commands. The campaign folder holds the sealed reference set, which Marvin must never read. The host cannot prevent a program with file access from reading it; a result obtained that way is void.
+3. **Numbers come from the host.** Do your numerical work with the host's tools (`analyze`, `evaluate_design`, the stage actions), so that it is recorded. Do not compute designs in your own shell.
+4. **Whole outputs.** Run the channel commands as they are, without `head`, `tail`, `grep` or redirection: a cut output can lose a `PAUSED`, a refusal or the name of the file that holds the rest.
+5. **Waiting.** Some stages take minutes. When the output says `STILL RUNNING`, run `wait` again, with a shell timeout of ten minutes. Never send a new reply while one is being processed.
+6. **Questions to the mathematician.** Ask through the tool `ask_mathematician`, not directly. The next output then says `PAUSED` and shows your question: put it to the mathematician in the chat, in plain words, wait for the answer, and pass it on with `answer`.
+7. **The clock.** Keep replies short and do not idle. Tell the mathematician in one line what stage you are in when a stage ends; do not narrate every call.
+8. **Rejections.** When the host rejects a call, read the message, adapt and continue. `stale campaign revision` means that the revision has moved: every call that records something moves it, also `analyze` and `evaluate_design`. Call `inspect_discovery` and use the revision it shows.
 
 ## Practical notes
 
+- **If you lose your place** (a long pause, a compacted conversation, a restart): run `M ROOT again`, read `ROOT.agent/system.md` again, and only then reply. Do not rebuild the campaign's state from memory.
 - **Floors and defaults.** Trust `preview_discovery`: it shows the floors and defaults of this campaign. The tables of the reference show the registered floors, which are larger.
 - **Gates.** This campaign records a failed gate and lets you go on. Still try to pass capture before FlowTTD, as Marvin's instructions say: change the radius and run another panel.
 - **Shares of the clock.** All radius sweeps of a campaign together may use 6% of the clock and all capture panels 5%. `preview_discovery` shows what is left (`available_seconds`). Plan a second sweep or panel only when it fits; a stage that runs out of its share ends the campaign.

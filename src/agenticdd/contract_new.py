@@ -189,6 +189,31 @@ THINKING_SECONDS = 1200
 SWEEP_FACTOR, CAPTURE_PER_SWEEP, SAFETY = 1.9, 0.8, 1.25
 
 
+SHARES = {"data_share_default": 0.45, "sampling_share_max": 0.06, "capture_share": 0.05}
+
+
+def clock_need(quote, cpus, shares):
+    """How long the clock must be, from the pilot's quote and the stages' shares of the clock.
+
+    Every stage may use only its share. Three corrections to the pilot's price, each from measurement:
+    - The data stage is serial: workers propose in parallel, but one process verifies and records one design at
+      a time. The quote divides it by the number of CPUs; the division is undone here (measured with 2 CPUs:
+      499 s against a quote of 234 s on Heilbronn, 519 against 324 on a graph, 106 against 74 on a permutation).
+    - The radius sweep takes about 1.9 times its price and one capture panel 0.6 to 0.8 times the sweep.
+    - The pilot's timing varies between runs, hence the factor 1.25.
+    """
+    import math
+
+    data = quote.get("source_seconds", 0.0) * max(1, cpus)
+    sweep = SWEEP_FACTOR * quote["screen_seconds"]
+    stages = SAFETY * max(data / shares["data_share_default"], sweep / shares["sampling_share_max"],
+                          CAPTURE_PER_SWEEP * sweep / shares["capture_share"])
+    engine = quote["suggested_wall_seconds"] - quote.get("source_seconds", 0.0) + data
+    needed = math.ceil(max(engine, stages))
+    return dict(data_seconds=data, sweep_seconds=sweep, stage_seconds=stages, engine_seconds=math.ceil(engine),
+                needed_seconds=needed, comfortable_seconds=max(needed, SAFETY * engine + THINKING_SECONDS))
+
+
 def clock(contract_path):
     """Compare the contract's clock with what the host's own pilot estimates on this machine.
 
@@ -233,20 +258,18 @@ def clock(contract_path):
         return dict(needed_seconds=None, recommended_seconds=None, verdict="unknown",
                     text=f"{head}\nThe pilot gave no estimate ({reason}). The clock of the contract was not checked.")
     floors = state.get("floors", {})
-    share = lambda name, default: (floors.get("budget." + name) or {}).get("bound") or default
-    # Every stage may use only its share of the clock. Measured against the pilot's price on three problems
-    # (Heilbronn with 13 points, a permutation of 12, a graph on 10 vertices; 2 CPUs): the radius sweep takes
-    # about 1.9 times its price and one capture panel 0.6 to 0.8 times the sweep. The pilot's timing itself
-    # varies between runs, hence the factor 1.25.
-    sweep = SWEEP_FACTOR * quote["screen_seconds"]
-    stages = SAFETY * max(sweep / share("sampling_share_max", 0.06), CAPTURE_PER_SWEEP * sweep / share("capture_share", 0.05))
-    needed = math.ceil(max(priced, stages))
-    comfortable = max(needed, SAFETY * priced + THINKING_SECONDS)
+    shares = {name: (floors.get("budget." + name) or {}).get("bound") or default for name, default in SHARES.items()}
+    need = clock_need(quote, cpus, shares)
+    priced, stages, needed, comfortable = need["engine_seconds"], need["stage_seconds"], need["needed_seconds"], need["comfortable_seconds"]
     recommended = max(1800, math.ceil(comfortable / 300) * 300)
+    share = lambda name, default=None: shares[name]
     lines = [head,
              f"Engine alone:  about {priced} seconds for this problem at the floors (data, fit, sampling, capture, FlowTTD).",
-             f"Stage shares:  the radius sweep may use {share('sampling_share_max', 0.06):.0%} of the clock and a capture panel "
-             f"{share('capture_share', 0.05):.0%}; for them the clock must be at least about {math.ceil(stages)} seconds.",
+             f"Stage shares:  the data stage may use {share('data_share_default'):.0%} of the clock, the radius sweep "
+             f"{share('sampling_share_max'):.0%} and a capture panel {share('capture_share'):.0%}; for them the clock must be "
+             f"at least about {math.ceil(stages)} seconds. The data stage needs about {math.ceil(need['data_seconds'])} seconds; "
+             "it verifies and records one design at a time, so more CPUs or a GPU do not shorten it, and a campaign "
+             "folder on a network or parallel file system makes it several times slower than this check measures.",
              f"The contract:  {wall} seconds. The clock is real time and also runs while Marvin thinks "
              "(15 to 20 minutes in a measured campaign). A campaign ends by itself when capture and the minimum of "
              "FlowTTD are done; a longer clock does not make it longer, it gives every stage a larger share."]

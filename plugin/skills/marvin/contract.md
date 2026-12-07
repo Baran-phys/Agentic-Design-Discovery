@@ -11,7 +11,7 @@ Read everything the mathematician gave you: their text, an attached paper, a web
 3. **Constraints.** What makes a design invalid.
 4. **Sameness.** Which designs count as the same (symmetries, relabeling).
 5. **The target.** The best value known, with its source. Look it up if you can, show the source, and let the mathematician confirm it. If none is known, agree on a value that would be worth reporting.
-6. **The budget.** How long the campaign may run and on how many CPUs. Propose **30 minutes** and the machine's CPUs (at most 8); with fewer than 4 CPUs propose one hour. Find the CPUs with `python3 -c "import os; print(os.cpu_count())"`. The clock is real time from the moment the campaign is created and also runs while you think. It is an upper bound: a campaign ends by itself when capture and the minimum of FlowTTD are done. Every stage may use only its share of the clock (the radius sweeps together 6%, the capture panels 5%), so 30 minutes gives one pass through the pipeline with little room for a second sweep or panel. Offer one or two hours when the mathematician wants you to search for a radius that passes capture; that does not by itself make the campaign longer.
+6. **The budget.** How long the campaign may run and on how many CPUs. Propose **30 minutes** and the machine's CPUs (at most 8); with fewer than 4 CPUs propose one hour. Find the CPUs with `python3 -c "import os; print(os.cpu_count())"`; never name more CPUs than the machine has. More CPUs or a GPU do not shorten the data stage, which verifies and records one design at a time; the engine runs on the CPU. The clock is real time from the moment the campaign is created and also runs while you think. It is an upper bound: a campaign ends by itself when capture and the minimum of FlowTTD are done. Every stage may use only its share of the clock (the radius sweeps together 6%, the capture panels 5%), so 30 minutes gives one pass through the pipeline with little room for a second sweep or panel. Offer one or two hours when the mathematician wants you to search for a radius that passes capture; that does not by itself make the campaign longer.
 7. **Prior knowledge.** Known good designs or structure the mathematician wants you to use.
 
 ## 2. Find the family
@@ -40,6 +40,10 @@ mkdir -p ~/AgenticDD
 - **The clock check.** The command ends with `CLOCK CHECK`: the host's pilot times this problem on this machine (a few seconds to a minute) and says how long the engine alone needs and how long the clock must be for the stages' shares. When it says `TOO SHORT` or `TIGHT`, run the command again with the `--wall` it recommends, and tell the mathematician why the campaign needs that long. Never start a campaign on a contract whose clock check said `TOO SHORT`: it would stop at its first stage.
 - The command checks the contract with the host's own rules and prints it in plain words. If it refuses, read the message and correct the input.
 - `--notes` carries what the mathematician told you beyond the standard brief: structure they expect, references, what they care about. Marvin reads the brief during the campaign.
+
+## Where campaigns run
+
+Campaigns run on this machine, in this chat, with their folder on a **local disk** (`~/AgenticDD` on a laptop). The host records every verified design on disk at once; on a network or parallel file system (a cluster's home or scratch) the data stage is several times slower and runs out of its share of the clock. If the mathematician asks for a cluster: say that this version has no batch route, that Marvin cannot be handed to a batch job, and that the only supported way is this chat running inside an interactive allocation, with the campaign folder on the node's local disk and copied away at the end. Do not improvise another route.
 
 ## 4. Get the confirmation
 
