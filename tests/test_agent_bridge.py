@@ -102,3 +102,28 @@ def test_an_accepted_final_report_is_shown_as_the_end_and_not_as_an_error(tmp_pa
     agent_bridge.show(root)
     shown = capsys.readouterr().out
     assert "accepted your final report" in shown and "HOST ERROR" not in shown and "Traceback" not in shown
+
+
+def test_summary_gives_the_end_of_a_campaign_in_plain_numbers(tmp_path, monkeypatch, capsys):
+    from agenticdd import agent_bridge
+
+    root = tmp_path / "c"
+    (root / "figures" / "revision-3").mkdir(parents=True)
+    (root / "figures" / "revision-12").mkdir()
+    for name in ("capture.png", "boosting.png"):
+        (root / "figures" / "revision-12" / name).write_bytes(b"png")
+
+    def host(command, *args):
+        if command == "status":
+            return {"status": "completed", "final_message": "FINAL REPORT: best 4285526088018.", "n_steps": 35}
+        return {"phase": "qualified", "stop_reason": "capture_and_live_minimum", "elapsed_seconds": 1500.0,
+                "best_by_stage": {"pilot": {"score": 362224820223}, "acquire": {"score": 4212902453775},
+                                  "live": {"score": 4285526088018}},
+                "reward_display": {"label": "smallest triangle area", "divide_by": 200000000000000}}
+
+    monkeypatch.setattr(agent_bridge, "_cli", host)
+    agent_bridge.summary(root)
+    shown = capsys.readouterr().out
+    assert "qualified" in shown and "4285526088018" in shown and "0.0214276" in shown
+    assert "data stage" in shown and "FlowTTD" in shown and "FINAL REPORT: best 4285526088018." in shown
+    assert str(root / "figures" / "revision-12" / "boosting.png") in shown  # the latest figures

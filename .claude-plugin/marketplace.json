@@ -1,0 +1,12 @@
+{
+  "name": "agentic-design-discovery",
+  "description": "AgenticDD: agentic design discovery with Marvin and FlowTTD",
+  "owner": {"name": "Baran Hashemi"},
+  "plugins": [
+    {
+      "name": "agenticdd",
+      "source": "./plugin",
+      "description": "Describe a mathematical design problem in words; the agent, as Marvin, writes the contract with you and runs the discovery campaign."
+    }
+  ]
+}

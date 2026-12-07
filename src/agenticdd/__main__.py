@@ -2,6 +2,8 @@
 
     create ROOT --contract FILE [options]      create a campaign from a contract
     COMMAND ROOT [options]                     operate a campaign (inspect, run, request, respond, ...)
+    contract families | new [options]          write a contract and show it in plain words (no campaign yet)
+    problem new | check | freeze NAME          set up a problem of your own, with its exact verifier
     discovery admit|move-trial|... [options]   package admission and the other discovery commands
 """
 import argparse
@@ -20,6 +22,12 @@ def main(argv=None):
     if args[:1] == ["create"] and any(x == "--contract" or x.startswith("--contract=") for x in args[1:]):
         from agenticdd.cli import create_marvin
         return create_marvin(args[1:])
+    if args[:1] == ["contract"]:
+        from agenticdd.contract_new import main as contract_main
+        return contract_main(args[1:])
+    if args[:1] == ["problem"]:
+        from agenticdd.problem_tools import main as problem_main
+        return problem_main(args[1:])
     entry = args[1:] if args[:1] == ["discovery"] else args
     if len(entry) >= 2 and (Path(entry[1]) / LEDGER).is_file():
         from agenticdd.core.cli import operate

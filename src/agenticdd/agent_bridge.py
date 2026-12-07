@@ -10,6 +10,7 @@ request identifiers or packets by hand.
     agenticdd-marvin ROOT wait              keep waiting while the host still executes your call
     agenticdd-marvin ROOT again             show the whole current request once more
     agenticdd-marvin ROOT answer "TEXT"     the mathematician's answer to a question of Marvin's
+    agenticdd-marvin ROOT summary           after the end: state, best per stage, the report, the figures
 
 A reply file is JSON: {"content": "<reasoning or report>", "tool_calls": [{"name": ..., "arguments": {...}}]}.
 Everything the host sends is also saved under ``ROOT.agent/``, complete, so that a
@@ -74,6 +75,19 @@ def _alive(pid):
 def _pause(root):
     state = _cli("inspect", root)
     return state.get("pause") if isinstance(state, dict) else None
+
+
+def _problem_changed(root):
+    """A sentence if the campaign's problem is a frozen own problem whose files have changed."""
+    try:
+        from agenticdd import problem_tools
+        from agenticdd.core import runtime
+
+        with runtime._connect(root) as db:
+            name = runtime._read(db)["contract"]["design_type"]["name"]
+        return problem_tools.changed(name)
+    except Exception:
+        return None
 
 
 def show(root, again=False):
@@ -168,6 +182,10 @@ def reply(root, path):
         print(f"Could not read {path} as a reply ({error}). Expected: "
               '{"content": "...", "tool_calls": [{"name": "...", "arguments": {...}}]}')
         return
+    stale = _problem_changed(root)
+    if stale:
+        print(stale)
+        return
     packet = {"request_id": st["request_id"], "response": {"content": str(answer.get("content", "")), "tool_calls": calls}}
     (home / "packet.json").write_text(json.dumps(packet))
     _log(home, "reply", {"turn": st["turn"], "content": packet["response"]["content"], "tool_calls": calls})
@@ -189,9 +207,50 @@ def answer(root, text):
     show(root)
 
 
+STAGE_NAMES = {"prior": "prior designs", "pilot": "random designs (pilot)", "acquire": "data stage", "screen": "radius sweep",
+               "capture": "capture", "group_probe": "group probe", "live": "FlowTTD"}
+
+
+def _display(root):
+    """The unit in which the problem shows its reward, if it names one."""
+    try:
+        from agenticdd.core import runtime
+
+        with runtime._connect(root) as db:
+            return getattr(runtime._task(runtime._read(db)), "reward_display", None)
+    except Exception:
+        return None
+
+
+def summary(root):
+    """The end of a campaign in plain numbers: state, best per stage, Marvin's report, the figures."""
+    campaign, session = _cli("inspect", root), _cli("status", root)
+    if "error" in campaign:
+        print("HOST ERROR:\n" + campaign["error"])
+        return
+    display = campaign.get("reward_display") or _display(root)
+    print(f"Campaign state: {campaign.get('phase')} (reason: {campaign.get('stop_reason')}); "
+          f"clock {campaign.get('elapsed_seconds', 0):.0f} s; Marvin's turns: {session.get('n_steps')}")
+    print("\nBest verified reward of each stage, as the host recorded it:")
+    best = campaign.get("best_by_stage", {})
+    for stage in [k for k in STAGE_NAMES if k in best] + [k for k in best if k not in STAGE_NAMES]:
+        reward = int(best[stage]["score"])
+        shown = f"   = {display['label']} {reward / display['divide_by']:.6g}" if display and display.get("divide_by") else ""
+        print(f"  {STAGE_NAMES.get(stage, stage):<24} {reward}{shown}")
+    report = session.get("final_message") or ""
+    print("\nMarvin's final report" + (" (accepted by the host):\n" if session.get("status") == "completed" else " (not accepted yet):\n")
+          + (report or "(none)"))
+    folders = sorted((Path(root) / "figures").glob("revision-*"), key=lambda p: int(p.name.split("-")[1]))
+    if folders:
+        print("\nFigures:")
+        for name in ("capture.png", "boosting.png"):
+            if (folders[-1] / name).is_file():
+                print(f"  {folders[-1] / name}")
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if len(argv) < 2 or argv[1] not in ("next", "reply", "wait", "again", "answer") or (argv[1] in ("reply", "answer") and len(argv) < 3):
+    if len(argv) < 2 or argv[1] not in ("next", "reply", "wait", "again", "answer", "summary") or (argv[1] in ("reply", "answer") and len(argv) < 3):
         print(__doc__)
         return 2
     root, command = argv[0], argv[1]
@@ -206,6 +265,8 @@ def main(argv=None):
         reply(root, argv[2])
     elif command == "wait":
         wait(root)
+    elif command == "summary":
+        summary(root)
     else:
         answer(root, " ".join(argv[2:]))
     return 0

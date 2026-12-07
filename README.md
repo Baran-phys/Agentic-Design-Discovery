@@ -16,7 +16,42 @@ AgenticDD searches for mathematical designs (point sets, packings, matrices, cod
 7. Only then **FlowTTD**: the model proposes children of good parents, the verifier scores them, and the model is post-trained on the outcome.
 8. A certified design, or a re-plan; and Marvin's report with the two histograms.
 
-## Install
+## The quickest way: the plugin
+
+With the plugin, you describe your problem in words in Claude Code or Codex. The agent, as Marvin, installs the engine, writes the contract with you, asks for your confirmation, runs the campaign and reports. You type no commands after the installation.
+
+**Claude Code** (terminal or desktop app):
+
+```
+/plugin marketplace add Baran-phys/Agentic-Design-Discovery
+/plugin install agenticdd@agentic-design-discovery
+/reload-plugins
+```
+
+**Codex**:
+
+```
+codex plugin marketplace add Baran-phys/Agentic-Design-Discovery
+```
+
+Then open the plugin list (`/plugins` in the terminal, or Plugins in the app), choose the marketplace `agentic-design-discovery` and install `agenticdd`.
+
+Then write, for example:
+
+> Place 13 points in the unit square so that the smallest triangle spanned by any three of them is as large as possible.
+
+What happens:
+
+1. **Engine.** On first use the agent asks to install the engine into `~/.agenticdd` (about a gigabyte, a few minutes).
+2. **Contract.** The agent studies your problem, asks what it needs, and shows you the contract in plain words: design, reward, target, time and CPUs. No clock runs yet. The campaign starts only after your yes.
+3. **Campaign.** The agent plays Marvin through the host's channel. The pipeline, the floors and the gates are those described below. Questions of Marvin's reach you in the chat.
+4. **End.** You get Marvin's final report, the best value of each stage and two figures. Campaigns are kept in `~/AgenticDD/`.
+
+**Your own problem.** If your problem is not a shipped family (Heilbronn points in the square, equal spheres in the cube), the agent first writes an exact verifier and an independent checker with you, tests them against designs whose value you know, runs a one-minute miniature campaign, and freezes the problem after your yes. Designs that are arrays of real numbers of fixed size are supported. Sequences over a small set of integers (signs, bits) are not supported yet for problems of your own: their check currently stops at the sampling stage. The report states that the verifier was written by the agent and confirmed by you.
+
+The agent can read your files, and the campaign folder holds the sealed reference set that Marvin must never read. The plugin's instructions forbid it; the host cannot enforce it on this route.
+
+## Install by hand
 
 ```bash
 git clone https://github.com/Baran-phys/Agentic-Design-Discovery.git

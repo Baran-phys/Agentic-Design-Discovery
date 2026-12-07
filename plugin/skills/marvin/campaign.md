@@ -1,0 +1,73 @@
+# Phase 3: the campaign
+
+## Create the campaign
+
+Only after the mathematician's explicit yes to the contract:
+
+```bash
+~/.agenticdd/venv/bin/agenticdd create ~/AgenticDD/NAME \
+    --contract ~/AgenticDD/NAME.contract.json --brief ~/AgenticDD/NAME.brief.md \
+    --rehearsal --floors tutorial --development --model coding-agent
+```
+
+Use exactly these options. They select the tutorial floors and record a failed gate without stopping the campaign. The clock starts now and runs in real time, also while you think. Below, `ROOT` is `~/AgenticDD/NAME` and `M` is `~/.agenticdd/venv/bin/agenticdd-marvin`.
+
+From this moment you are Marvin, and only the channel below connects you to the campaign.
+
+## The channel
+
+```bash
+M ROOT next              # what the host sent since your last reply
+M ROOT reply FILE.json   # send your reply, then show the host's answer
+M ROOT wait              # keep waiting while the host still executes your call
+M ROOT again             # show the whole current request once more
+M ROOT answer "TEXT"     # pass on the mathematician's answer to a question you asked as Marvin
+M ROOT summary           # after the end: state, best per stage, your report, the figures
+```
+
+A reply file is JSON. Write one file per reply (`r001.json`, `r002.json`, ...) in the folder `ROOT.agent/`:
+
+```json
+{"content": "your reasoning, or your final report",
+ "tool_calls": [{"name": "read_problem", "arguments": {"section": "object"}}]}
+```
+
+- `tool_calls` may hold several calls. The arguments follow the schemas in `ROOT.agent/tools.json`.
+- A reply with an empty `tool_calls` list is your **final report**. The host accepts it only when the campaign has ended.
+
+## Start
+
+1. Run `M ROOT next`.
+2. Read `ROOT.agent/system.md` completely. These are Marvin's instructions. They bind you for the whole campaign, including the hard rules.
+3. Read `ROOT.agent/tools.json` completely.
+4. Read the host's messages that the command printed. When a message was cut, the output names the file that holds all of it: read that file.
+5. Reply.
+
+## Rules of the exchange
+
+1. **Only this channel.** Use the six commands and the files in `ROOT.agent/`. Do not open the campaign folder `ROOT`, its ledger or its figures, do not read the source code of the `agenticdd` package or of the problem, and do not run other `agenticdd` commands. The campaign folder holds the sealed reference set, which Marvin must never read. The host cannot prevent a program with file access from reading it; a result obtained that way is void.
+2. **Numbers come from the host.** Do your numerical work with the host's tools (`analyze`, `evaluate_design`, the stage actions), so that it is recorded. Do not compute designs in your own shell.
+3. **Waiting.** Some stages take minutes. When the output says `STILL RUNNING`, run `wait` again, with a shell timeout of ten minutes. Never send a new reply while one is being processed.
+4. **Questions to the mathematician.** Ask through the tool `ask_mathematician`, not directly. The next output then says `PAUSED` and shows your question: put it to the mathematician in the chat, in plain words, wait for the answer, and pass it on with `answer`.
+5. **The clock.** Keep replies short and do not idle. Tell the mathematician in one line what stage you are in when a stage ends; do not narrate every call.
+6. **Rejections.** When the host rejects a call, read the message, adapt and continue. `stale campaign revision` means that the revision has moved: every call that records something moves it, also `analyze` and `evaluate_design`. Call `inspect_discovery` and use the revision it shows.
+
+## Practical notes
+
+- **Floors and defaults.** Trust `preview_discovery`: it shows the floors and defaults of this campaign. The tables of the reference show the registered floors, which are larger.
+- **Gates.** This campaign records a failed gate and lets you go on. Still try to pass capture before FlowTTD, as Marvin's instructions say: change the radius and run another panel.
+- **Another radius.** Run `screen` with a `radius_grid` of at least two radii that contains the new radius and with `radius` set to it, then `recipe` with that radius, then `capture`.
+- **Your own programs.** In the data stage you may write a program that generates designs; Marvin's instructions say how. Nevergrad is your choice.
+- **The end.** The campaign ends by itself once capture and the minimum of FlowTTD iterations are done. Then send your final report.
+
+# Phase 4: the end
+
+When the output says that the host accepted your final report, run `M ROOT summary` and tell the mathematician, in plain words:
+
+1. the best value of each stage, exactly as the summary shows it, and how the best compares with the target;
+2. what you chose at each stage and why (data source and programs, sampler, radius, FlowTTD settings), and what capture decided;
+3. where the figures are (the two paths the summary prints), and what they show;
+4. for a problem of their own: that its verifier was written by you and confirmed by them;
+5. what you would try next.
+
+State nothing that the host did not show you. If the campaign ended in another way (out of time, an error), say so plainly and show the summary.
