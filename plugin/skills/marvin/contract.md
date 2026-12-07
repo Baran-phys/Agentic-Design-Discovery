@@ -11,7 +11,7 @@ Read everything the mathematician gave you: their text, an attached paper, a web
 3. **Constraints.** What makes a design invalid.
 4. **Sameness.** Which designs count as the same (symmetries, relabeling).
 5. **The target.** The best value known, with its source. Look it up if you can, show the source, and let the mathematician confirm it. If none is known, agree on a value that would be worth reporting.
-6. **The budget.** How long the campaign may run and on how many CPUs. Propose two hours and the machine's CPUs (at most 8); a first look needs at least 30 minutes. Find the CPUs with `python3 -c "import os; print(os.cpu_count())"`.
+6. **The budget.** How long the campaign may run and on how many CPUs. Propose **30 minutes** and the machine's CPUs (at most 8); with fewer than 4 CPUs propose one hour. Find the CPUs with `python3 -c "import os; print(os.cpu_count())"`. The clock is real time from the moment the campaign is created and also runs while you think. It is an upper bound: a campaign ends by itself when capture and the minimum of FlowTTD are done. Every stage may use only its share of the clock (the radius sweeps together 6%, the capture panels 5%), so 30 minutes gives one pass through the pipeline with little room for a second sweep or panel. Offer one or two hours when the mathematician wants you to search for a radius that passes capture; that does not by itself make the campaign longer.
 7. **Prior knowledge.** Known good designs or structure the mathematician wants you to use.
 
 ## 2. Find the family
@@ -32,11 +32,12 @@ If the problem is one of these, go on with step 3. If it is not, tell the mathem
 ```bash
 mkdir -p ~/AgenticDD
 ~/.agenticdd/venv/bin/agenticdd contract new --family heilbronn-square --count 13 \
-    --wall 7200 --cpus 8 --out ~/AgenticDD/NAME.contract.json \
+    --wall 1800 --cpus 8 --out ~/AgenticDD/NAME.contract.json \
     --brief-out ~/AgenticDD/NAME.brief.md --notes "the mathematician's own remarks, in their words"
 ```
 
 - Add `--target INTEGER` when the family has no built-in target for this size.
+- **The clock check.** The command ends with `CLOCK CHECK`: the host's pilot times this problem on this machine (a few seconds to a minute) and says how long the engine alone needs and how long the clock must be for the stages' shares. When it says `TOO SHORT` or `TIGHT`, run the command again with the `--wall` it recommends, and tell the mathematician why the campaign needs that long. Never start a campaign on a contract whose clock check said `TOO SHORT`: it would stop at its first stage.
 - The command checks the contract with the host's own rules and prints it in plain words. If it refuses, read the message and correct the input.
 - `--notes` carries what the mathematician told you beyond the standard brief: structure they expect, references, what they care about. Marvin reads the brief during the campaign.
 

@@ -56,6 +56,7 @@ A reply file is JSON. Write one file per reply (`r001.json`, `r002.json`, ...) i
 
 - **Floors and defaults.** Trust `preview_discovery`: it shows the floors and defaults of this campaign. The tables of the reference show the registered floors, which are larger.
 - **Gates.** This campaign records a failed gate and lets you go on. Still try to pass capture before FlowTTD, as Marvin's instructions say: change the radius and run another panel.
+- **Shares of the clock.** All radius sweeps of a campaign together may use 6% of the clock and all capture panels 5%. `preview_discovery` shows what is left (`available_seconds`). Plan a second sweep or panel only when it fits; a stage that runs out of its share ends the campaign.
 - **Another radius.** Run `screen` with a `radius_grid` of at least two radii that contains the new radius and with `radius` set to it, then `recipe` with that radius, then `capture`.
 - **Your own programs.** In the data stage you may write a program that generates designs; Marvin's instructions say how. Nevergrad is your choice.
 - **The end.** The campaign ends by itself once capture and the minimum of FlowTTD iterations are done. Then send your final report.
@@ -70,4 +71,4 @@ When the output says that the host accepted your final report, run `M ROOT summa
 4. for a problem of their own: that its verifier was written by you and confirmed by them;
 5. what you would try next.
 
-State nothing that the host did not show you. If the campaign ended in another way (out of time, an error), say so plainly and show the summary.
+State nothing that the host did not show you. If the campaign ended in another way (out of time, an error), say so plainly and show the summary. A campaign that ran out of time, or whose pilot found the clock too short (state `budget_review`, reason `estimated_insufficient_budget`: the pilot's result names `suggested_wall_seconds` for the engine alone; add 20 minutes for your thinking), cannot be continued: offer the mathematician a new campaign on the same contract with a longer clock (`contract.md`, step 3, with a larger `--wall` and a new NAME).

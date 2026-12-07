@@ -43,7 +43,20 @@ def arm_metrics(groups, known):
     )
 
 
-def resolution_decision(left, right, p, *, reference=None):
+def _histogram_distance(left, right):
+    a, b = Counter(left), Counter(right)
+    return sum(abs(a[k] - b[k]) for k in a.keys() | b.keys()) / (2 * len(left))
+
+
+def resolution_decision(left, right, p, *, reference=None, random_sampler=False):
+    """Compare the rewards drawn with k and with 2k sampler steps from the same seeds.
+
+    For the midpoint sampler the same seed gives nearly the same sample at both step counts, so
+    the distance measures the integration error and must stay below the tolerance. A sampler that
+    draws random jumps at every step (the discrete one) gives independent draws at k and 2k steps:
+    the distance is then sampling noise. For such a sampler (``random_sampler``) the number of steps
+    is fixed by rule, and the distance is reported beside its noise level without deciding.
+    """
     if len(left) != len(right) or not left:
         raise ValueError("paired resolution draws require two equal, nonempty samples")
     binning = {}
@@ -61,8 +74,27 @@ def resolution_decision(left, right, p, *, reference=None):
             binning="parent_quantiles" if grouped else "exact",
             cut_points=[str(x) for x in cuts],
         )
-    a, b = Counter(left), Counter(right)
-    distance = sum(abs(a[k] - b[k]) for k in a.keys() | b.keys()) / (2 * len(left))
+    distance = _histogram_distance(left, right)
+    if random_sampler:
+        import random
+
+        pooled = sorted(list(left) + list(right))
+        rng = random.Random(len(pooled))  # fixed, so that the report is reproducible
+        splits = []
+        for _ in range(200):
+            rng.shuffle(pooled)
+            splits.append(_histogram_distance(pooled[: len(left)], pooled[len(left):]))
+        return dict(
+            rule="fixed_steps_reported_only",
+            decides=False,
+            **binning,
+            draws=len(left),
+            histogram_distance=distance,
+            noise_median=sorted(splits)[len(splits) // 2],
+            noise_95th=sorted(splits)[int(0.95 * len(splits))],
+            tolerance=p["histogram_distance_max"],
+            passed=len(left) >= p["resolution_draws"],
+        )
     return dict(
         rule="point_estimate",
         **binning,
@@ -312,7 +344,7 @@ def _resolution(
                     if "resamples" in p or exact_integers
                     else bisect_right(cuts, score)
                 )
-    return resolution_decision(*levels, p, reference=scores)
+    return resolution_decision(*levels, p, reference=scores, random_sampler=sampler["sampler"] == "categorical")
 
 
 def _mean_reward(parents, keys):

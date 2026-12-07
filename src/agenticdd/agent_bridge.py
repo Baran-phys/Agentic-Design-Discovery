@@ -237,6 +237,9 @@ def summary(root):
         reward = int(best[stage]["score"])
         shown = f"   = {display['label']} {reward / display['divide_by']:.6g}" if display and display.get("divide_by") else ""
         print(f"  {STAGE_NAMES.get(stage, stage):<24} {reward}{shown}")
+    if display and str(display.get("label", "")).endswith("(numerical)"):
+        print("  The reward of this problem is numerical: computed in floating point and rounded. "
+              "These values are computed, not certified.")
     report = session.get("final_message") or ""
     print("\nMarvin's final report" + (" (accepted by the host):\n" if session.get("status") == "completed" else " (not accepted yet):\n")
           + (report or "(none)"))

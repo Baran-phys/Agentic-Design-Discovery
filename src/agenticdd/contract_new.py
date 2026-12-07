@@ -147,7 +147,10 @@ def summary(family, contract):
         f"Reward:      {_text(info, contract, 'reward')} The goal is {direction} it.",
         f"Constraints: {json.dumps(contract['constraints']) if contract['constraints'] else 'none beyond the design format'}",
         f"Target:      {_value(contract['target'], info['unit'])}. Reaching it does not end the campaign.",
-        f"Verifier:    {contract['verifier']['name']} (exact; an independent checker must agree before anything is certified)",
+        f"Verifier:    {contract['verifier']['name']} " + (
+            "(NUMERICAL: floating point, rounded; a second computation must agree up to the declared tolerance; nothing is certified)"
+            if "-numerical-" in contract['verifier']['name'] else
+            "(exact; an independent checker must agree before anything is certified)"),
         f"Budget:      {budget['wall_seconds']} seconds of real time from the moment the campaign is created, "
         f"{budget['cpu_count']} CPUs, {budget['gpu_count']} GPUs",
     ]
@@ -166,7 +169,9 @@ def brief(family, contract, notes=""):
         f"**Question.** {_text(info, contract, 'question')}",
         f"**Design.** {_text(info, contract, 'design')}",
         f"**Reward.** {_text(info, contract, 'reward')}",
-        f"**Verifier.** `{contract['verifier']['name']}`, with an independent checker.",
+        f"**Verifier.** `{contract['verifier']['name']}`, with an independent checker."
+        + (" The reward is numerical (floating point, rounded): report every value as computed, never as certified or exact."
+           if "-numerical-" in contract['verifier']['name'] else ""),
         f"**Target.** {_value(contract['target'], info['unit'])}, as confirmed by the mathematician. "
         "Reaching a published value would match the literature; it would not be a discovery. Every stage runs whether or not the target is met.",
         f"**What counts as new.** {info['new']}",
@@ -176,6 +181,86 @@ def brief(family, contract, notes=""):
     if notes.strip():
         parts.append("**Notes from the mathematician.**\n\n" + notes.strip())
     return "\n\n".join(parts) + "\n"
+
+
+# One measured campaign with a coding agent as Marvin took 26 minutes where the engine alone needs about 10:
+# some 16 minutes of thinking, own programs and further capture panels. The margin is that, rounded up.
+THINKING_SECONDS = 1200
+SWEEP_FACTOR, CAPTURE_PER_SWEEP, SAFETY = 1.9, 0.8, 1.25
+
+
+def clock(contract_path):
+    """Compare the contract's clock with what the host's own pilot estimates on this machine.
+
+    A scratch campaign (tutorial floors, no model) runs the first two stages, prior and pilot. The pilot times
+    one verification, one fit update and one sample here and prices every later stage at its floor.
+    Returns the estimate, a verdict (enough, tight, too_short, unknown) and a text in plain words.
+    The contract file is not changed.
+    """
+    import math
+    import subprocess
+    import sys
+    import tempfile
+
+    contract = json.loads(Path(contract_path).read_text())
+    wall, cpus = contract["budget"]["wall_seconds"], contract["budget"]["cpu_count"]
+    head = f"CLOCK CHECK (the host's pilot on this machine, {cpus} CPUs, tutorial floors)"
+    with tempfile.TemporaryDirectory(prefix="agenticdd-clock-") as scratch:
+        scratch = Path(scratch)
+        # A long clock for the scratch campaign, so that its pilot is not itself cut short.
+        probe = {**contract, "budget": {**contract["budget"], "wall_seconds": max(wall, 14400)}}
+        (scratch / "contract.json").write_text(json.dumps(probe))
+        cli = [sys.executable, "-m", "agenticdd"]
+
+        def call(*words):
+            done = subprocess.run([*cli, *words], capture_output=True, text=True)
+            try:
+                return json.loads(done.stdout)
+            except ValueError:
+                return {"error": (done.stderr or done.stdout)[-800:]}
+
+        state = call("create", str(scratch / "c"), "--contract", str(scratch / "contract.json"), "--rehearsal", "--floors",
+                     "tutorial", "--development", "--no-llm", "--seed", "1")
+        for action in ("prior", "pilot"):
+            if "error" not in state:
+                state = call("step", str(scratch / "c"), action, "--revision", str(state["revision"]))
+                state = call("inspect", str(scratch / "c")) if "error" not in state else state
+    pilot = state.get("results", {}).get("pilot", {}) if "error" not in state else {}
+    quote = pilot.get("feasibility") or {}
+    priced = quote.get("suggested_wall_seconds")
+    if not priced or not quote.get("screen_seconds"):
+        reason = state.get("error") or pilot.get("reason") or quote.get("status") or "no estimate"
+        return dict(needed_seconds=None, recommended_seconds=None, verdict="unknown",
+                    text=f"{head}\nThe pilot gave no estimate ({reason}). The clock of the contract was not checked.")
+    floors = state.get("floors", {})
+    share = lambda name, default: (floors.get("budget." + name) or {}).get("bound") or default
+    # Every stage may use only its share of the clock. Measured against the pilot's price on three problems
+    # (Heilbronn with 13 points, a permutation of 12, a graph on 10 vertices; 2 CPUs): the radius sweep takes
+    # about 1.9 times its price and one capture panel 0.6 to 0.8 times the sweep. The pilot's timing itself
+    # varies between runs, hence the factor 1.25.
+    sweep = SWEEP_FACTOR * quote["screen_seconds"]
+    stages = SAFETY * max(sweep / share("sampling_share_max", 0.06), CAPTURE_PER_SWEEP * sweep / share("capture_share", 0.05))
+    needed = math.ceil(max(priced, stages))
+    comfortable = max(needed, SAFETY * priced + THINKING_SECONDS)
+    recommended = max(1800, math.ceil(comfortable / 300) * 300)
+    lines = [head,
+             f"Engine alone:  about {priced} seconds for this problem at the floors (data, fit, sampling, capture, FlowTTD).",
+             f"Stage shares:  the radius sweep may use {share('sampling_share_max', 0.06):.0%} of the clock and a capture panel "
+             f"{share('capture_share', 0.05):.0%}; for them the clock must be at least about {math.ceil(stages)} seconds.",
+             f"The contract:  {wall} seconds. The clock is real time and also runs while Marvin thinks "
+             "(15 to 20 minutes in a measured campaign). A campaign ends by itself when capture and the minimum of "
+             "FlowTTD are done; a longer clock does not make it longer, it gives every stage a larger share."]
+    if wall < needed:
+        verdict = "too_short"
+        lines.append("TOO SHORT: with this clock a stage would run out of its share of the time and the campaign would end there. "
+                     f"Write the contract again with --wall {recommended}.")
+    elif wall < comfortable:
+        verdict = "tight"
+        lines.append(f"TIGHT: the engine fits, but little time is left for Marvin's thinking. Recommended: --wall {recommended}.")
+    else:
+        verdict = "enough"
+        lines.append("The clock is long enough.")
+    return dict(needed_seconds=needed, recommended_seconds=recommended, verdict=verdict, text="\n".join(lines))
 
 
 def main(argv):
@@ -192,10 +277,16 @@ def main(argv):
     make.add_argument("--out", type=Path, required=True)
     make.add_argument("--brief-out", type=Path)
     make.add_argument("--notes", default="", help="the mathematician's own notes, added to the brief")
+    make.add_argument("--no-clock-check", action="store_true", help="do not run the pilot that checks the clock")
+    check = sub.add_parser("clock", help="check a contract's clock against the host's pilot on this machine")
+    check.add_argument("contract", type=Path)
     a = parser.parse_args(argv)
     if a.action == "families":
         for name, kind in sorted(families().items()):
             print(f"{name}  ({kind})")
+        return 0
+    if a.action == "clock":
+        print(clock(a.contract)["text"])
         return 0
     params = {} if a.count is None else {"count": a.count}
     for item in a.set:
@@ -209,5 +300,11 @@ def main(argv):
         parser.exit(2, f"agenticdd contract: {error}\n")
     print(text)
     print(f"\nWritten: {a.out}" + (f" and {a.brief_out}" if a.brief_out else ""))
-    print("Show the plain-word contract to the mathematician. Create the campaign only after an explicit yes.")
+    checked = None if a.no_clock_check else clock(a.out)
+    if checked:
+        print("\n" + checked["text"])
+    if checked and checked["verdict"] in ("too_short", "tight"):
+        print("Run this command again with the recommended --wall, then show that contract to the mathematician.")
+    else:
+        print("Show the plain-word contract to the mathematician. Create the campaign only after an explicit yes.")
     return 0

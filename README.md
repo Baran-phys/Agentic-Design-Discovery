@@ -43,11 +43,11 @@ Then write, for example:
 What happens:
 
 1. **Engine.** On first use the agent asks to install the engine into `~/.agenticdd` (about a gigabyte, a few minutes).
-2. **Contract.** The agent studies your problem, asks what it needs, and shows you the contract in plain words: design, reward, target, time and CPUs. No clock runs yet. The campaign starts only after your yes.
+2. **Contract.** The agent studies your problem, asks what it needs, and shows you the contract in plain words: design, reward, target, time and CPUs. It proposes 30 minutes; the host's pilot then times your problem on your machine, and the agent proposes a longer clock when 30 minutes would not do. No clock runs yet. The campaign starts only after your yes.
 3. **Campaign.** The agent plays Marvin through the host's channel. The pipeline, the floors and the gates are those described below. Questions of Marvin's reach you in the chat.
 4. **End.** You get Marvin's final report, the best value of each stage and two figures. Campaigns are kept in `~/AgenticDD/`.
 
-**Your own problem.** If your problem is not a shipped family (Heilbronn points in the square, equal spheres in the cube), the agent first writes an exact verifier and an independent checker with you, tests them against designs whose value you know, runs a one-minute miniature campaign, and freezes the problem after your yes. Designs that are arrays of real numbers of fixed size are supported. Sequences over a small set of integers (signs, bits) are not supported yet for problems of your own: their check currently stops at the sampling stage. The report states that the verifier was written by the agent and confirmed by you.
+**Your own problem.** If your problem is not a shipped family (Heilbronn points in the square, equal spheres in the cube), the agent first writes an exact verifier and an independent checker with you, tests them against designs whose value you know, runs a one-minute miniature campaign, and freezes the problem after your yes. Four kinds of design are supported: arrays of real numbers of fixed size (points, vectors), sequences over a small set of integers (signs, bits, codes), graphs on labelled vertices, and permutations (also subsets, as the first k entries). The reward is an exact integer by default; a floating-point reward is allowed and is then labelled numerical: computed, not certified. The report states that the verifier was written by the agent and confirmed by you.
 
 The agent can read your files, and the campaign folder holds the sealed reference set that Marvin must never read. The plugin's instructions forbid it; the host cannot enforce it on this route.
 
@@ -94,7 +94,7 @@ agenticdd create runs/h13 ... --model MODEL_NAME --provider openai-compatible
 agenticdd run runs/h13 --base-url http://localhost:8000/v1 --context-window 32768
 ```
 
-A model-driven campaign needs more time than the example contract's 30 minutes, because the clock is real time and also runs while the model thinks: set `wall_seconds` to 7200. With `--rehearsal --floors tutorial` in place of `--tutorial`, a failed gate is recorded and the campaign goes on.
+The clock is real time and also runs while the model thinks. On 2 CPUs a model-driven campaign at the tutorial floors took 26 minutes and two campaigns with a 30-minute clock ran out of time: with fewer than 4 CPUs set `wall_seconds` to 3600 or more. A campaign that runs out of time ends (state `budget_review`) and cannot be continued. With `--rehearsal --floors tutorial` in place of `--tutorial`, a failed gate is recorded and the campaign goes on.
 
 ### Claude Code or Codex as Marvin
 
@@ -158,7 +158,3 @@ Other floors than the registered ones are for development campaigns only, and th
 ```bash
 python -m pytest tests -q
 ```
-
-## Licence
-
-MIT. `src/agenticdd/llm/vendored/` contains model-client code under its own MIT notice (see the `LICENSE` file there).

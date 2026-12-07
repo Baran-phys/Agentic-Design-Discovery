@@ -182,6 +182,14 @@ def _sampler(task):
     return "categorical" if discrete_policy.alphabet_sizes(task) else "midpoint"
 
 
+def fixed_steps(p, task):
+    """The smallest number of sampler steps. The discrete sampler gets 64 (fewer only under the
+    smallest rehearsal floors): for it the step comparison is reported and does not decide."""
+    if _sampler(task) == "categorical":
+        return max(p["steps"], min(64, 4 * p["steps"]))
+    return p["steps"]
+
+
 def defaults(action, state, task):
     p = state["profile"]
     if action in ("fit", "refit"):
@@ -207,7 +215,7 @@ def defaults(action, state, task):
         recipe = state.get("launch_recipe") or {}
         return dict(
             draws=p["screen_draws"],
-            steps=recipe.get("steps", p["steps"]),
+            steps=recipe.get("steps", fixed_steps(p, task)),
             sampler=recipe.get("sampler", _sampler(task)),
             constraints=recipe.get("constraints", {}),
             **local_move_setting(state, recipe or None),
@@ -419,6 +427,11 @@ def validate(action, state, task, settings):
             else:
                 _number(settings["radius"], "radius", 0, 1)
         _int(settings["steps"], "I.steps", p["steps"], 2048)
+        if p.get("version") == 6 and settings["steps"] < fixed_steps(p, task):
+            raise ValueError(
+                f"the discrete sampler runs with at least {fixed_steps(p, task)} steps: its number of steps is fixed "
+                "by rule, because the comparison of k with 2k steps cannot test a sampler that draws random jumps"
+            )
         _int(settings["draws"], "T.screen draws", p["screen_draws"])
         _int(settings["resolution_draws"], "I.resolution_draws", settings["draws"])
         mode = settings["sampler"]
@@ -598,7 +611,8 @@ def calibrate(task, state, remaining):
             1.0,
             list(range(i * count, (i + 1) * count)),
             _sampler(task),
-            state["profile"]["steps"],
+            # The number of steps the campaign will use: the price of every sampling stage rests on this timing.
+            fixed_steps(state["profile"], task),
             {},
             zero=False,
         )

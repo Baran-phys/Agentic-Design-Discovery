@@ -615,3 +615,64 @@ def test_marvin_sets_the_values_of_the_sampler_constraints_the_problem_offers(tm
     for refused in ({"minimum_distance": 2}, {"unknown": 1}):  # the contract's values and names stay fixed
         with pytest.raises(ValueError, match="contract constraint"):
             flow.validate("screen", state, task, {**cfg, "constraints": refused})
+
+
+def test_for_the_discrete_sampler_the_step_comparison_is_reported_with_its_noise_and_does_not_decide():
+    """A random sampler gives independent draws at k and 2k steps: their distance is sampling noise."""
+    import random
+
+    from agenticdd.marvin.numeric_sampling import resolution_decision
+
+    p = {"histogram_distance_max": 0.02, "resolution_draws": 512}
+    rng = random.Random(1)
+    left = [rng.randrange(20) for _ in range(512)]
+    right = [rng.randrange(20) for _ in range(512)]  # the same distribution, other draws
+    strict = resolution_decision(left, right, p)
+    assert strict["passed"] is False and strict["histogram_distance"] > 0.05  # the old rule fails on noise alone
+    reported = resolution_decision(left, right, p, random_sampler=True)
+    assert reported["passed"] is True and reported["decides"] is False and reported["rule"] == "fixed_steps_reported_only"
+    assert reported["histogram_distance"] == strict["histogram_distance"]
+    assert 0.5 * reported["noise_median"] < reported["histogram_distance"] < 2 * reported["noise_median"]
+    assert reported == resolution_decision(left, right, p, random_sampler=True)  # reproducible
+    shifted = resolution_decision(left, [min(19, v + 6) for v in right], p, random_sampler=True)
+    assert shifted["histogram_distance"] > 3 * shifted["noise_median"] and shifted["passed"] is True
+    assert resolution_decision(left[:100], right[:100], p, random_sampler=True)["passed"] is False  # the draw floor stays
+
+
+def test_the_discrete_sampler_has_a_fixed_number_of_steps(tmp_path):
+    state = state6(tmp_path)
+    state["contract"].update(verifier={"name": "binary"}, constraints={})
+    state["profile"] = {**state["profile"], "steps": 16}  # as under the tutorial floors
+    floor = state["profile"]["steps"]
+    required = max(floor, min(64, 4 * floor))
+    assert required == 64
+    assert flow.defaults("screen", state, BinarySites())["steps"] == required
+    assert flow.defaults("screen", state, Vector())["steps"] == floor  # the midpoint sampler keeps its floor
+    cfg = flow.defaults("screen", state, BinarySites())
+    flow.validate("screen", state, BinarySites(), cfg)
+    if required > 1:
+        with pytest.raises(ValueError, match="discrete sampler"):
+            flow.validate("screen", state, BinarySites(), {**cfg, "steps": required - 1})
+
+
+def test_the_pilot_times_the_sampler_at_the_number_of_steps_the_campaign_will_use(tmp_path, monkeypatch):
+    """The pilot's price of every sampling stage rests on this timing; the discrete sampler runs with its fixed steps."""
+    from agenticdd.core import field
+
+    used = []
+    original = field.Policy.sample_many
+
+    def record(self, task, blob, parent, radius, seeds, sampler, steps, *rest, **more):
+        used.append((sampler, steps))
+        return original(self, task, blob, parent, radius, seeds, sampler, steps, *rest, **more)
+
+    monkeypatch.setattr(field.Policy, "sample_many", record)
+    for task, verifier in ((BinarySites(), "binary"), (Vector(), "vector")):
+        state = state6(tmp_path)
+        state["contract"].update(verifier={"name": verifier}, constraints={})
+        state["profile"] = {**state["profile"], "steps": 16}
+        used.clear()
+        flow.calibrate(task, state, lambda: 60.0)
+        expected = flow.fixed_steps(state["profile"], task)
+        assert used and all(steps == expected for _, steps in used), used
+        assert expected == (64 if task.__class__ is BinarySites else 16)

@@ -65,3 +65,19 @@ def test_command_line(tmp_path, capsys):
     assert "13 points" in printed and json.loads(out.read_text())["budget"]["wall_seconds"] == 7200
     assert "From the chat." in (tmp_path / "brief.md").read_text()
     assert main(["contract", "families"]) in (0, None) and "heilbronn-square" in capsys.readouterr().out
+
+
+def test_the_clock_check_compares_the_contract_with_what_the_hosts_pilot_estimates(tmp_path):
+    out = tmp_path / "contract.json"
+    contract_new.new("heilbronn-square", {"count": 13}, wall=14400, cpus=2, out=out)
+    long = contract_new.clock(out)
+    assert long["needed_seconds"] > 60 and long["verdict"] == "enough", long
+    assert long["recommended_seconds"] % 300 == 0 and long["recommended_seconds"] >= max(1800, long["needed_seconds"])
+    assert "CLOCK CHECK" in long["text"] and "2 CPUs" in long["text"] and "long enough" in long["text"]
+    assert "6% of the clock" in long["text"] and "5%" in long["text"]  # the tutorial floors' shares, read from the campaign
+    assert json.loads(out.read_text())["budget"]["wall_seconds"] == 14400  # the contract is not changed
+
+    contract_new.new("heilbronn-square", {"count": 13}, wall=120, cpus=2, out=out)
+    short = contract_new.clock(out)
+    assert short["verdict"] == "too_short" and abs(short["needed_seconds"] - long["needed_seconds"]) < 0.5 * long["needed_seconds"]
+    assert "TOO SHORT" in short["text"] and f"--wall {short['recommended_seconds']}" in short["text"]

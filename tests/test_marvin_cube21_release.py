@@ -314,22 +314,21 @@ def test_accepted_panel_survives_two_real_buffer_refits(tmp_path):
         state["results"]["acquire"] = dict(**sets, complete=True, elite_threshold=0)
         state["phase"] = "fit"
         runtime._save(db, state)
-    # At 16 resolution draws, moving one draw between reward bins is a
-    # distance of 1/16, already above the 0.02 tolerance. Exercise this
-    # categorical positive control at the registered 2,048-draw resolution
-    # size, then refine integration while the measured step check fails.
+    # The discrete sampler runs with a fixed number of steps. Its comparison of k with 2k
+    # steps is reported beside the sampling noise and does not decide: random jumps make the
+    # draws at k and at 2k steps independent, so their distance is noise at any step count.
     start = runtime.inspect(root)
     advice = runtime.advice(root, "fit", start["revision"])
     run = deadline.advance(
         root, "fit", {"advice_id": advice["advice_id"]}, start["revision"]
     )
-    for steps in (2, 4, 8, 16, 32, 64):
-        run = deadline.advance(
-            root, "screen", {"steps": steps, "resolution_draws": 2048}, run["revision"]
-        )
-        if run["results"]["screen"]["resolution_pass"]:
-            break
-    assert run["phase"] == "recipe", run["results"]["screen"]
+    with pytest.raises(ValueError, match="discrete sampler runs with at least"):
+        deadline.advance(root, "screen", {"steps": 2, "resolution_draws": 2048}, run["revision"])
+    run = deadline.advance(root, "screen", {"resolution_draws": 2048}, run["revision"])
+    resolution = run["results"]["screen"]["resolution"]
+    assert resolution["rule"] == "fixed_steps_reported_only" and resolution["decides"] is False
+    assert resolution["histogram_distance"] <= 2 * resolution["noise_95th"], resolution
+    assert run["results"]["screen"]["resolution_pass"] and run["phase"] == "recipe", run["results"]["screen"]
     final = cli.session(root, "run")
     assert final["phase"] == "qualified"
     with runtime._connect(root) as db:
