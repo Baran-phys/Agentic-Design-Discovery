@@ -158,7 +158,3 @@ Other floors than the registered ones are for development campaigns only, and th
 ```bash
 python -m pytest tests -q
 ```
-
-## Licence
-
-MIT. `src/agenticdd/llm/vendored/` contains model-client code under its own MIT notice (see the `LICENSE` file there).
