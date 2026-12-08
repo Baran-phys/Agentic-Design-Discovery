@@ -7,10 +7,10 @@ Only after the mathematician's explicit yes to the contract:
 ```bash
 agenticdd create ~/AgenticDD/NAME \
     --contract ~/AgenticDD/NAME.contract.json --brief ~/AgenticDD/NAME.brief.md \
-    --rehearsal --floors tutorial --development --model "MODEL"
+    --rehearsal --open-ended --floors tutorial --development --model "MODEL"
 ```
 
-Replace MODEL by the name of the model you are, as your application shows it (if you do not know it, write `coding-agent`). It is only a label: the ledger records which model played Marvin. Use exactly these options otherwise. They select the tutorial floors and record a failed gate without stopping the campaign. The clock starts now and runs in real time, also while you think. Below, `ROOT` is `~/AgenticDD/NAME` and `M` is the command `agenticdd-marvin`, by the full path that `agenticdd doctor` printed. The last line of every output of the channel shows that command in full.
+Replace MODEL by the name of the model you are, as your application shows it (if you do not know it, write `coding-agent`). It is only a label: the ledger records which model played Marvin. Use exactly these options otherwise. They select the tutorial floors, record a failed gate without stopping the campaign, and keep the campaign open after the minimum of FlowTTD. The clock starts now and runs in real time, also while you think. Below, `ROOT` is `~/AgenticDD/NAME` and `M` is the command `agenticdd-marvin`, by the full path that `agenticdd doctor` printed. The last line of every output of the channel shows that command in full.
 
 From this moment you are Marvin, and only the channel below connects you to the campaign.
 
@@ -63,7 +63,19 @@ A reply file is JSON. Write one file per reply (`r001.json`, `r002.json`, ...) i
 - **Shares of the clock.** All radius sweeps of a campaign together may use 6% of the clock and all capture panels 5%. `preview_discovery` shows what is left (`available_seconds`). Plan a second sweep or panel only when it fits; a stage that runs out of its share ends the campaign.
 - **Another radius.** Run `screen` with a `radius_grid` of at least two radii that contains the new radius and with `radius` set to it, then `recipe` with that radius, then `capture`.
 - **Your own programs.** In the data stage you may write a program that generates designs; Marvin's instructions say how. Nevergrad is your choice.
-- **The end.** The campaign ends by itself once capture and the minimum of FlowTTD iterations are done. Then send your final report.
+- **The campaign is open-ended.** It does not close at the minimum of FlowTTD. Keep working towards the target for as long as the clock allows: more FlowTTD blocks, the settings SMAC3 advises, another radius, or back to the data stage with a better program of your own. `inspect_discovery` shows the actions you may take.
+- **The end.** The campaign ends when the clock runs out, or when you end it: once the minimum of FlowTTD is done and further work would not improve the result, or when the mathematician tells you to stop, send a reply without tool calls whose text begins with `FINAL REPORT` and says why you stop. The host then closes the search and opens the report stage; your next reply is the final report.
+
+## The open phase: work in rounds
+
+After the first pass through the pipeline, improve the result in rounds. This is how current program-search systems work (an archive of scored programs, parents chosen by score with some exploration, small changes to the best, no repeats, several lines kept alive), applied to Marvin's tools.
+
+1. **Keep an archive in the research note.** For every program and every recipe you ran: what it was, the best reward, the yield, and the seconds it cost. Decide from this table, not from memory.
+2. **Choose the next move by gain per minute.** The moves are: more FlowTTD blocks with the current recipe; FlowTTD with the settings SMAC3 advises (probe with `trial` first); a new data round with a better program, followed by fit, sweep, capture and FlowTTD. Put most of the remaining clock on the move that has gained most per minute, and a smaller part on a move you have not tried.
+3. **Evolve your program; do not rewrite it.** Take the best program of the archive as the parent, change one idea, and borrow from one or two other archived programs. Start it from the best designs in `read_buffer`, those found by FlowTTD included, so that each round begins where the last one ended.
+4. **Do not repeat.** Before you pay for a program or a recipe, check that it differs in idea from those in the archive. A near-copy costs the clock and teaches nothing.
+5. **Keep two or three lines alive.** Different constructions or symmetry classes are different lines. Drop a line after two rounds without gain, and watch the number of distinct classes: a search that collapses onto one design has stopped exploring.
+6. **Stop** after two full rounds without gain in the best verified reward, or when the clock cannot pay for another round. Report every best value under the origin the host records for it (optimizer, your program, FlowTTD).
 
 # Phase 4: the end
 

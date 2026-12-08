@@ -31,7 +31,7 @@ def test_the_skill_names_its_files_and_the_commands_it_uses_exist():
         assert (skill / file).is_file() and file.split("/")[-1] in text
     everything = "".join((skill / f).read_text() for f in ("SKILL.md", "contract.md", "own-problem.md", "campaign.md"))
     for command in ("contract families", "contract new", "problem new", "problem check", "problem freeze", "agenticdd create",
-                    '--rehearsal --floors tutorial --development --model "MODEL"'):
+                    '--rehearsal --open-ended --floors tutorial --development --model "MODEL"'):
         assert command in everything, command
     for phrase in ("PYTHON -m pip install agenticdd", "PYTHON -m agenticdd doctor", "download.pytorch.org/whl/cpu"):
         assert phrase in everything, phrase

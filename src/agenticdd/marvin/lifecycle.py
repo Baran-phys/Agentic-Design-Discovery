@@ -17,6 +17,27 @@ def rehearsal(state):
     return version(state) and state.get("mode") == "rehearsal"
 
 
+def ends_at_minimum(state):
+    """Whether the host closes the campaign when the minimum of FlowTTD iterations is done.
+
+    A qualification and a rehearsal end there. An open-ended rehearsal stays open, as a discovery campaign does:
+    Marvin goes on (more FlowTTD, other settings, back to the data stage) until it reports or the clock ends.
+    """
+    return state.get("mode") in ("qualification", "rehearsal") and not state.get("open_ended")
+
+
+REPORT_MARK = "FINAL REPORT"
+
+
+def report_closes(state, text):
+    """In an open-ended rehearsal past the minimum, a reply without tool calls that begins with the mark ends the campaign."""
+    return bool(
+        state.get("open_ended")
+        and state.get("live_iterations", 0) >= state["profile"]["live_iterations"]
+        and str(text or "").lstrip().upper().startswith(REPORT_MARK)
+    )
+
+
 def admitted(state):
     capture = state["results"].get("capture", {})
     return capture.get("passed") is True or (

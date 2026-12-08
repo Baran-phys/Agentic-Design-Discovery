@@ -1,6 +1,6 @@
 {
   "name": "agenticdd",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "description": "AgenticDD (Agentic Design Discovery): describe a mathematical design problem in words; the agent, as Marvin, writes the contract with you and runs a FlowTTD discovery campaign under an exact verifier.",
   "skills": "./skills/"
 }

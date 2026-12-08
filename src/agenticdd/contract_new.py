@@ -271,8 +271,7 @@ def clock(contract_path):
              "it verifies and records one design at a time, so more CPUs or a GPU do not shorten it, and a campaign "
              "folder on a network or parallel file system makes it several times slower than this check measures.",
              f"The contract:  {wall} seconds. The clock is real time and also runs while Marvin thinks "
-             "(15 to 20 minutes in a measured campaign). A campaign ends by itself when capture and the minimum of "
-             "FlowTTD are done; a longer clock does not make it longer, it gives every stage a larger share."]
+             "(15 to 20 minutes in a measured campaign). Every stage may use only its share of the clock."]
     if wall < needed:
         verdict = "too_short"
         lines.append("TOO SHORT: with this clock a stage would run out of its share of the time and the campaign would end there. "

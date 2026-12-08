@@ -43,8 +43,8 @@ Then write, for example:
 What happens:
 
 1. **Engine.** AgenticDD is an ordinary Python package: `pip install agenticdd`. On first use the agent looks for it in your Python environment and asks before installing it. With PyTorch already present the download is about 100 MB; otherwise about 300 MB (about 1.2 GB on disk, most of it PyTorch).
-2. **Contract.** The agent studies your problem, asks what it needs, and shows you the contract in plain words: design, reward, target, time and CPUs. It proposes a clock of two hours, which is an upper bound: a campaign ends by itself when capture and the minimum of FlowTTD are done (15 to 30 minutes for Heilbronn with 13 points in the measured campaigns). The host's pilot times your problem on your machine and says when the clock must be longer. No clock runs yet. The campaign starts only after your yes.
-3. **Campaign.** The model you started the chat with plays Marvin through the host's channel. The pipeline, the floors and the gates are those described below. Questions of Marvin's reach you in the chat.
+2. **Contract.** The agent studies your problem, asks what it needs, and shows you the contract in plain words: design, reward, target, time and CPUs. It proposes a clock of two hours and asks how long you want to give: the clock is the time Marvin has for the search. One pass through the pipeline takes 15 to 30 minutes for Heilbronn with 13 points in the measured campaigns; after that Marvin keeps improving the result until the clock ends. The host's pilot times your problem on your machine and says when the clock must be longer. No clock runs yet. The campaign starts only after your yes.
+3. **Campaign.** The model you started the chat with plays Marvin through the host's channel. The campaign is open-ended: after one pass through the pipeline Marvin keeps improving the result until the clock you agreed on ends, until it judges that nothing more can be gained, or until you tell it to stop. The pipeline, the floors and the gates are those described below. Questions of Marvin's reach you in the chat.
 4. **End.** You get Marvin's final report, the best value of each stage and two figures. Campaigns are kept in `~/AgenticDD/`.
 
 **Your own problem.** If your problem is not a shipped family (Heilbronn points in the square, equal spheres in the cube), the agent first writes an exact verifier and an independent checker with you, tests them against designs whose value you know, runs a one-minute miniature campaign, and freezes the problem after your yes. Four kinds of design are supported: arrays of real numbers of fixed size (points, vectors), sequences over a small set of integers (signs, bits, codes), graphs on labelled vertices, and permutations (also subsets, as the first k entries). The reward is an exact integer by default; a floating-point reward is allowed and is then labelled numerical: computed, not certified. One verification must take at most about 20 ms, because the data stage calls it about 300,000 times. The report states that the verifier was written by the agent and confirmed by you.
@@ -103,7 +103,7 @@ agenticdd create runs/h13 ... --model MODEL_NAME --provider openai-compatible
 agenticdd run runs/h13 --base-url http://localhost:8000/v1 --context-window 32768
 ```
 
-The clock is real time and also runs while the model thinks. On 2 CPUs a model-driven campaign at the tutorial floors took 26 minutes and two campaigns with a 30-minute clock ran out of time: with fewer than 4 CPUs set `wall_seconds` to 3600 or more. A campaign that runs out of time ends (state `budget_review`) and cannot be continued. The same holds when one stage runs out of its share of the clock. Keep the campaign folder on a local disk: the host records every verified design on disk at once, and on a network or parallel file system the data stage is several times slower. More CPUs or a GPU do not shorten the data stage. With `--rehearsal --floors tutorial` in place of `--tutorial`, a failed gate is recorded and the campaign goes on.
+The clock is real time and also runs while the model thinks. On 2 CPUs a model-driven campaign at the tutorial floors took 26 minutes and two campaigns with a 30-minute clock ran out of time: with fewer than 4 CPUs set `wall_seconds` to 3600 or more. A campaign that runs out of time ends (state `budget_review`) and cannot be continued. The same holds when one stage runs out of its share of the clock. Keep the campaign folder on a local disk: the host records every verified design on disk at once, and on a network or parallel file system the data stage is several times slower. More CPUs or a GPU do not shorten the data stage. With `--rehearsal --floors tutorial` in place of `--tutorial`, a failed gate is recorded and the campaign goes on. A rehearsal ends when the minimum of FlowTTD is done; with `--open-ended` it stays open after that, and Marvin goes on (more FlowTTD, other settings, back to the data stage) until it ends the campaign with its report or the clock runs out.
 
 ### Claude Code or Codex as Marvin
 
@@ -111,7 +111,7 @@ Without `--provider`, the host does not call a model itself. It hands out each r
 
 ```bash
 agenticdd create runs/agent --contract my-contract.json --brief examples/heilbronn/brief.md \
-    --rehearsal --floors tutorial --development --model coding-agent
+    --rehearsal --open-ended --floors tutorial --development --model coding-agent
 ```
 
 Then open the agent in this folder and tell it:

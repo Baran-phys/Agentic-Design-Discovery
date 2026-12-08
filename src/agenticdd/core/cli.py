@@ -142,6 +142,7 @@ def create_campaign(args, contract, parser):
         if args.qualification or tutorial
         else "discovery",
         floors=floors,
+        open_ended=getattr(args, "open_ended", False),
         driver="deterministic" if args.no_llm else "marvin",
         seed=0 if args.seed is None else args.seed,
         device=args.device,
@@ -209,11 +210,12 @@ def _repeat_screen(root, summary):
     return False
 
 
-def _deterministic(root):
+def _deterministic(root, until=None):
+    """Drive a campaign with the defaults and no model. ``until(state)`` stops it early (used by tests)."""
     while True:
         summary = runtime.inspect(root)
         choices = summary["actions"]
-        if not choices:
+        if not choices or (until is not None and until(summary)):
             return summary
         action = choices[0]
         if summary["phase"] == "escalate":
@@ -293,6 +295,21 @@ def _deterministic(root):
             return runtime.inspect(root)
 
 
+def _close_by_report(root):
+    """Marvin ended an open-ended rehearsal with its report: close the campaign and draw the final figures."""
+    import time
+
+    from agenticdd.marvin import figures, tools
+
+    with runtime._writer(root), runtime._connect(root, write=True) as db:
+        state = runtime._read(db)
+        if state["phase"] in runtime.TERMINAL:
+            return
+        state.update(phase="qualified", stop_reason="marvin_report", ended=time.time())
+        tools.record(db, state, "marvin_report", dict(reason="marvin_report", live_iterations=state["live_iterations"]))
+    figures.ensure(root)
+
+
 def session(
     root,
     op,
@@ -320,16 +337,38 @@ def session(
         raise ValueError("no Marvin attached to the deterministic campaign")
     path = root / "host"
 
+    reply = read(packet) if op == "respond" else None
+
+    def _campaign():
+        with runtime._connect(root) as db:
+            return runtime._read(db)
+
+    def closing_report():
+        """An open-ended rehearsal past its minimum is ended by Marvin's report (see lifecycle.report_closes)."""
+        from agenticdd.marvin import lifecycle
+
+        answer = (reply or {}).get("response") or {}
+        return not answer.get("tool_calls") and lifecycle.report_closes(_campaign(), answer.get("content"))
+
     def ready():
-        return runtime.inspect(root)["phase"] in runtime.TERMINAL
+        return runtime.inspect(root)["phase"] in runtime.TERMINAL or closing_report()
 
     if op == "request":
         return host.request_turn(path)
     if op == "status":
         return host.status(path)
     if op == "respond":
-        reply = read(packet)
-        return host.submit_turn(
+        state = _campaign()
+        answer = reply.get("response") or {}
+        if (state.get("open_ended") and state["phase"] not in runtime.TERMINAL and not answer.get("tool_calls")
+                and not closing_report()):
+            raise ValueError(
+                "The campaign is still open and a reply without a tool call changes nothing. Continue with a tool "
+                "call. To end the campaign after the FlowTTD minimum, reply without tool calls and begin the text "
+                "with FINAL REPORT."
+            )
+        ended_by_report = closing_report() and state["phase"] not in runtime.TERMINAL
+        outcome = host.submit_turn(
             path,
             request_id=reply["request_id"],
             response=reply["response"],
@@ -337,6 +376,11 @@ def session(
             handlers=handlers(root),
             report_ready=ready,
         )
+        if ended_by_report:
+            # The host accepted the reply as the end of the search. The campaign closes now, so that the report
+            # stage that follows sees a finished campaign and its final figures, as after any other end.
+            _close_by_report(root)
+        return outcome
     if op == "steer":
         return host.steer(path, message)
     if op == "run":

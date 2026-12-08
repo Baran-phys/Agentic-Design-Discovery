@@ -13,6 +13,7 @@ import torch
 
 from agenticdd import discrete_policy
 from agenticdd.contract import seed_for
+from agenticdd.marvin import lifecycle
 from agenticdd.marvin.lifecycle import local_move_setting
 from agenticdd.core import field
 from agenticdd.core.source_codecs import bind_geometry, declared_geometry
@@ -310,7 +311,7 @@ def defaults(action, state, task):
         if p.get("version") == 6 and action == "live":
             if "resamples" in p:
                 left = max(1, p["live_iterations"] - state.get("live_iterations", 0))
-                settings["iterations"] = min(p["block_default"], left) if state.get("mode") in ("qualification", "rehearsal") else p["block_default"]
+                settings["iterations"] = min(p["block_default"], left) if lifecycle.ends_at_minimum(state) else p["block_default"]
             else:
                 settings["iterations"] = min(settings["iterations"], p["block_default"])
         return settings

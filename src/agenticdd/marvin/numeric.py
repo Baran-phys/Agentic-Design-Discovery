@@ -255,7 +255,7 @@ def pilot_price(
     live = p["children"] * p["groups"] * p["live_iterations"]
     # Qualification ends at its iteration floor. Continuing discovery refits
     # at that boundary too, if it coincides with a scheduled buffer refit.
-    final_refit = new_data and state.get("mode") == "discovery"
+    final_refit = new_data and (state.get("mode") == "discovery" or bool(state.get("open_ended")))
     refits = (p["live_iterations"] - (0 if final_refit else 1)) // p["refit_interval"]
     post = (
         live * (sample + verify)

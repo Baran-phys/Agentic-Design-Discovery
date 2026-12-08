@@ -674,6 +674,9 @@ def create_marvin(argv, *, require_v4=False):
     p.add_argument("--floors", type=Path,
                    help="Development only: a JSON file of floors that replace registered ones, or the name of a shipped "
                         "set (tutorial). With --rehearsal, a failed gate is reported and does not stop the run.")
+    p.add_argument("--open-ended", action="store_true",
+                   help="With --rehearsal: after the minimum of FlowTTD the campaign stays open until Marvin reports "
+                        "or the clock ends")
     p.add_argument("--brief", type=Path, help="Supply the mathematician’s Markdown brief to Marvin verbatim")
     p.add_argument("--calibration-from", type=Path)
     p.add_argument("--seed", type=int)

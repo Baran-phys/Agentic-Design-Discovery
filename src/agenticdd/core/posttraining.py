@@ -475,6 +475,7 @@ def run(action, state, task, settings, observe, remaining, seed):
             completed = iteration + 1
             at_end = (
                 state.get("mode") in ("qualification", "rehearsal")
+                and not state.get("open_ended")
                 and completed >= state["profile"]["live_iterations"]
             )
             if (

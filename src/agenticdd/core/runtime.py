@@ -139,8 +139,11 @@ def create(
     calibration_from=None,
     brief=None,
     floors=None,
+    open_ended=False,
 ):
     validate_contract(c)
+    if open_ended and mode != "rehearsal":
+        raise ValueError("only a rehearsal can be open-ended")
     if floors is not None:
         if c["discovery_protocol"] != 6 or not development or admission:
             raise ValueError("other floors than the registered ones require an unsigned development campaign")
@@ -203,6 +206,7 @@ def create(
         profile_digest=digest(p),
         waivers=[],
         mode=mode,
+        open_ended=bool(open_ended),
         driver=driver,
         device=device,
         seed=seed,
@@ -339,6 +343,8 @@ def inspect(root):
             phase=s["phase"],
             actions=actions(s),
             mode=s["mode"],
+            **({"open_ended": "after the FlowTTD minimum the campaign stays open; end it with a reply without tool "
+                              "calls whose text begins with FINAL REPORT"} if s.get("open_ended") else {}),
             driver=s["driver"],
             seed=s["seed"],
             codec=s["codec"],
@@ -1118,10 +1124,7 @@ def _transition(s, action, settings, result, old_phase, *, task=None):
     elif action == "trial":
         s["phase"] = "live"
     elif action == "live":
-        if s["live_iterations"] >= s["profile"]["live_iterations"] and s["mode"] in (
-            "qualification",
-            "rehearsal",
-        ):
+        if s["live_iterations"] >= s["profile"]["live_iterations"] and lifecycle.ends_at_minimum(s):
             s.update(phase="qualified", stop_reason="capture_and_live_minimum")
         elif (
             "resamples" not in s["profile"]
