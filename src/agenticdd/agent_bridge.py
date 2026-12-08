@@ -72,6 +72,22 @@ def _alive(pid):
     return True
 
 
+NEXT = {
+    "reply": "write Marvin's reply to a JSON file and run: agenticdd-marvin {root} reply FILE.json",
+    "wait": "run: agenticdd-marvin {root} wait",
+    "next": "run: agenticdd-marvin {root} next",
+    "answer": "ask your user the question above, then run: agenticdd-marvin {root} answer \"THEIR ANSWER\"",
+    "summary": "run: agenticdd-marvin {root} summary",
+    "report": "the campaign has ended; tell your user what the summary above shows. No further channel command",
+    "stop": "show the message above to your user and stop; do not retry in a loop",
+}
+
+
+def _next(root, action):
+    """The last line of every output: what the agent does next. It never has to guess, idle or end its turn."""
+    print(f"NEXT: {action}   ({NEXT[action].format(root=root)})")
+
+
 def _pause(root):
     state = _cli("inspect", root)
     return state.get("pause") if isinstance(state, dict) else None
@@ -101,7 +117,7 @@ def show(root, again=False):
                   "with the evidence and the default, and pass the answer on with:\n"
                   f"    agenticdd-marvin {root} answer \"<the user's answer>\"\n\n"
                   + json.dumps({k: pause.get(k) for k in ("question", "evidence", "default_if_no_answer", "payload")}, indent=1))
-            return
+            return _next(root, "answer")
         session = _cli("status", root)
         if "no model turn available" in request["error"] and isinstance(session, dict) and "status" in session:
             if session["status"] == "completed":
@@ -110,12 +126,12 @@ def show(root, again=False):
             else:
                 print(f"The session has ended without an accepted report (status: {session['status']}, "
                       f"reason: {session.get('search_stop_reason')}). There is nothing more to send.")
-            return
+            return _next(root, "summary")
         print("HOST ERROR:\n" + request["error"])
-        return
+        return _next(root, "stop")
     if "request_id" not in request:
         print("NO REQUEST PENDING. Session status:\n" + json.dumps(request)[:3000])
-        return
+        return _next(root, "wait")
     messages = request["messages"]
     if st["first"] or again:
         (home / "system.md").write_text(request["system"])
@@ -141,6 +157,7 @@ def show(root, again=False):
     print("\nlimits: " + json.dumps(request.get("limits")))
     st.update(shown=len(messages), request_id=request["request_id"])
     _save(home, st)
+    _next(root, "reply")
 
 
 def wait(root, seconds=WAIT_SECONDS):
@@ -158,7 +175,7 @@ def wait(root, seconds=WAIT_SECONDS):
     st = _state(home)
     if st.get("pending"):
         print(f"STILL RUNNING: the host is still executing your last call. Run `agenticdd-marvin {root} wait` again.")
-        return
+        return _next(root, "wait")
     error = (home / "respond.err").read_text().strip() if (home / "respond.err").is_file() else ""
     if "Traceback" in error or "error:" in error.lower():
         print("THE HOST REFUSED YOUR REPLY (nothing was executed unless a tool result below says so):\n" + error[-2500:])
@@ -170,10 +187,10 @@ def reply(root, path):
     st = _state(home)
     if st.get("pending") and _alive(st["pending"]):
         print(f"Your previous reply is still being processed. Run `agenticdd-marvin {root} wait`.")
-        return
+        return _next(root, "wait")
     if "request_id" not in st:
         print(f"Run `agenticdd-marvin {root} next` first.")
-        return
+        return _next(root, "next")
     try:
         answer = json.loads(Path(path).read_text())
         calls = [{"id": f"call_{st['turn']}_{i}", "name": c["name"], "arguments": c.get("arguments", {})}
@@ -181,11 +198,11 @@ def reply(root, path):
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"Could not read {path} as a reply ({error}). Expected: "
               '{"content": "...", "tool_calls": [{"name": "...", "arguments": {...}}]}')
-        return
+        return _next(root, "reply")
     stale = _problem_changed(root)
     if stale:
         print(stale)
-        return
+        return _next(root, "stop")
     packet = {"request_id": st["request_id"], "response": {"content": str(answer.get("content", "")), "tool_calls": calls}}
     (home / "packet.json").write_text(json.dumps(packet))
     _log(home, "reply", {"turn": st["turn"], "content": packet["response"]["content"], "tool_calls": calls})
@@ -201,7 +218,7 @@ def answer(root, text):
     result = _cli("steer", root, text)
     if "error" in result:
         print("The answer was not delivered:\n" + result["error"])
-        return
+        return _next(root, "stop")
     _log(_home(root), "answer", {"text": text})
     print("Answer delivered.")
     show(root)
@@ -227,7 +244,7 @@ def summary(root):
     campaign, session = _cli("inspect", root), _cli("status", root)
     if "error" in campaign:
         print("HOST ERROR:\n" + campaign["error"])
-        return
+        return _next(root, "stop")
     display = campaign.get("reward_display") or _display(root)
     print(f"Campaign state: {campaign.get('phase')} (reason: {campaign.get('stop_reason')}); "
           f"clock {campaign.get('elapsed_seconds', 0):.0f} s; Marvin's turns: {session.get('n_steps')}")
@@ -249,6 +266,8 @@ def summary(root):
         for name in ("capture.png", "boosting.png"):
             if (folders[-1] / name).is_file():
                 print(f"  {folders[-1] / name}")
+    over = session.get("status") == "completed" or "no model turn available" in str(_cli("request", root).get("error", ""))
+    _next(root, "report" if over else "next")
 
 
 def main(argv=None):

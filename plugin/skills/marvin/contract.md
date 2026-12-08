@@ -11,7 +11,7 @@ Read everything the mathematician gave you: their text, an attached paper, a web
 3. **Constraints.** What makes a design invalid.
 4. **Sameness.** Which designs count as the same (symmetries, relabeling).
 5. **The target.** The best value known, with its source. Look it up if you can, show the source, and let the mathematician confirm it. If none is known, agree on a value that would be worth reporting.
-6. **The budget.** How long the campaign may run and on how many CPUs. Propose **30 minutes** and the machine's CPUs (at most 8); with fewer than 4 CPUs propose one hour. Find the CPUs with `python3 -c "import os; print(os.cpu_count())"`; never name more CPUs than the machine has. More CPUs or a GPU do not shorten the data stage, which verifies and records one design at a time; the engine runs on the CPU. The clock is real time from the moment the campaign is created and also runs while you think. It is an upper bound: a campaign ends by itself when capture and the minimum of FlowTTD are done. Every stage may use only its share of the clock (the radius sweeps together 6%, the capture panels 5%), so 30 minutes gives one pass through the pipeline with little room for a second sweep or panel. Offer one or two hours when the mathematician wants you to search for a radius that passes capture; that does not by itself make the campaign longer.
+6. **The budget.** How long the campaign may run and on how many CPUs. Propose **two hours** and the machine's CPUs (at most 8). Find the CPUs with `python3 -c "import os; print(os.cpu_count())"`; never name more CPUs than the machine has. More CPUs or a GPU do not shorten the data stage, which verifies and records one design at a time; the engine runs on the CPU. The clock is real time from the moment the campaign is created and also runs while you think. It is an upper bound, not the length of the campaign: a campaign ends by itself when capture and the minimum of FlowTTD are done, which for Heilbronn with 13 points took 15 to 30 minutes in the measured campaigns. Every stage may use only its share of the clock (the data stage 45%, the radius sweeps together 6%, the capture panels 5%), so a short clock does not make a campaign faster; it only leaves no room for a second sweep or panel. Propose less than two hours only when the mathematician asks for it, and never less than the clock check recommends.
 7. **Prior knowledge.** Known good designs or structure the mathematician wants you to use.
 
 ## 2. Find the family
@@ -32,7 +32,7 @@ If the problem is one of these, go on with step 3. If it is not, tell the mathem
 ```bash
 mkdir -p ~/AgenticDD
 ~/.agenticdd/venv/bin/agenticdd contract new --family heilbronn-square --count 13 \
-    --wall 1800 --cpus 8 --out ~/AgenticDD/NAME.contract.json \
+    --wall 7200 --cpus 8 --out ~/AgenticDD/NAME.contract.json \
     --brief-out ~/AgenticDD/NAME.brief.md --notes "the mathematician's own remarks, in their words"
 ```
 

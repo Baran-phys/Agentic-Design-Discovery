@@ -7,10 +7,10 @@ Only after the mathematician's explicit yes to the contract:
 ```bash
 ~/.agenticdd/venv/bin/agenticdd create ~/AgenticDD/NAME \
     --contract ~/AgenticDD/NAME.contract.json --brief ~/AgenticDD/NAME.brief.md \
-    --rehearsal --floors tutorial --development --model coding-agent
+    --rehearsal --floors tutorial --development --model "MODEL"
 ```
 
-Use exactly these options. They select the tutorial floors and record a failed gate without stopping the campaign. The clock starts now and runs in real time, also while you think. Below, `ROOT` is `~/AgenticDD/NAME` and `M` is `~/.agenticdd/venv/bin/agenticdd-marvin`.
+Replace MODEL by the name of the model you are, as your application shows it (if you do not know it, write `coding-agent`). It is only a label: the ledger records which model played Marvin. Use exactly these options otherwise. They select the tutorial floors and record a failed gate without stopping the campaign. The clock starts now and runs in real time, also while you think. Below, `ROOT` is `~/AgenticDD/NAME` and `M` is `~/.agenticdd/venv/bin/agenticdd-marvin`.
 
 From this moment you are Marvin, and only the channel below connects you to the campaign.
 
@@ -45,14 +45,15 @@ A reply file is JSON. Write one file per reply (`r001.json`, `r002.json`, ...) i
 
 ## Rules of the exchange
 
-1. **You are Marvin, here, in this chat.** Do not hand Marvin to another agent, a sub-agent, a script that replies in a loop, a background job or a batch job on a cluster: the mathematician must be able to answer Marvin's questions, and every reply must be your own reasoning about what the host showed. After every output of the channel your next action is a channel command, unless the output says `PAUSED` or that the campaign has ended. Do not end your turn while the campaign runs, except to put a question of Marvin's to the mathematician.
+1. **You, the model of this chat, are Marvin.** The mathematician chose you by starting this chat with you, so you read the host's messages and write Marvin's replies yourself. Do not hand Marvin to another agent or another model, a sub-agent, a script that replies in a loop, a background job or a batch job on a cluster: the mathematician must be able to answer Marvin's questions, and every reply must be your own reasoning about what the host showed. After every output of the channel your next action is a channel command, unless the output says `PAUSED` or that the campaign has ended. Do not end your turn while the campaign runs, except to put a question of Marvin's to the mathematician.
 2. **Only this channel.** Use the six commands and the files in `ROOT.agent/`. Do not open the campaign folder `ROOT`, its ledger or its figures, do not read the source code of the `agenticdd` package or of the problem, and do not run other `agenticdd` commands. The campaign folder holds the sealed reference set, which Marvin must never read. The host cannot prevent a program with file access from reading it; a result obtained that way is void.
 3. **Numbers come from the host.** Do your numerical work with the host's tools (`analyze`, `evaluate_design`, the stage actions), so that it is recorded. Do not compute designs in your own shell.
-4. **Whole outputs.** Run the channel commands as they are, without `head`, `tail`, `grep` or redirection: a cut output can lose a `PAUSED`, a refusal or the name of the file that holds the rest.
-5. **Waiting.** Some stages take minutes. When the output says `STILL RUNNING`, run `wait` again, with a shell timeout of ten minutes. Never send a new reply while one is being processed.
-6. **Questions to the mathematician.** Ask through the tool `ask_mathematician`, not directly. The next output then says `PAUSED` and shows your question: put it to the mathematician in the chat, in plain words, wait for the answer, and pass it on with `answer`.
-7. **The clock.** Keep replies short and do not idle. Tell the mathematician in one line what stage you are in when a stage ends; do not narrate every call.
-8. **Rejections.** When the host rejects a call, read the message, adapt and continue. `stale campaign revision` means that the revision has moved: every call that records something moves it, also `analyze` and `evaluate_design`. Call `inspect_discovery` and use the revision it shows.
+4. **The last line.** Every output of the channel ends with a line `NEXT:` that names your next action and its command (`reply`, `wait`, `answer`, `summary`, `next`, `report`, `stop`). Do that next. Only `NEXT: answer`, `NEXT: report` and `NEXT: stop` hand the turn to the mathematician.
+5. **Whole outputs.** Run the channel commands as they are, without `head`, `tail`, `grep` or redirection: a cut output can lose a `PAUSED`, a refusal or the name of the file that holds the rest.
+6. **Waiting.** Some stages take minutes. When the output says `STILL RUNNING`, run `wait` again, with a shell timeout of ten minutes. Never send a new reply while one is being processed.
+7. **Questions to the mathematician.** Ask through the tool `ask_mathematician`, not directly. The next output then says `PAUSED` and shows your question: put it to the mathematician in the chat, in plain words, wait for the answer, and pass it on with `answer`.
+8. **The clock.** Keep replies short and do not idle. Tell the mathematician in one line what stage you are in when a stage ends; do not narrate every call.
+9. **Rejections.** When the host rejects a call, read the message, adapt and continue. `stale campaign revision` means that the revision has moved: every call that records something moves it, also `analyze` and `evaluate_design`. Call `inspect_discovery` and use the revision it shows.
 
 ## Practical notes
 
@@ -71,7 +72,7 @@ When the output says that the host accepted your final report, run `M ROOT summa
 1. the best value of each stage, exactly as the summary shows it, and how the best compares with the target;
 2. what you chose at each stage and why (data source and programs, sampler, radius, FlowTTD settings), and what capture decided;
 3. where the figures are (the two paths the summary prints), and what they show;
-4. for a problem of their own: that its verifier was written by you and confirmed by them;
+4. which model played Marvin (you), and for a problem of their own: that its verifier was written by you and confirmed by them;
 5. what you would try next.
 
 State nothing that the host did not show you. If the campaign ended in another way (out of time, an error), say so plainly and show the summary. A campaign that ran out of time, or whose pilot found the clock too short (state `budget_review`, reason `estimated_insufficient_budget`: the pilot's result names `suggested_wall_seconds` for the engine alone; add 20 minutes for your thinking), cannot be continued: offer the mathematician a new campaign on the same contract with a longer clock (`contract.md`, step 3, with a larger `--wall` and a new NAME).

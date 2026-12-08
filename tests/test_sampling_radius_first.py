@@ -229,14 +229,22 @@ def test_hard_restart_does_not_expose_calibration_children_to_frozen_known_class
 
 
 @pytest.mark.parametrize(
-    "invocation,interrupt_after",
-    [(None, 128), ("marvin-call", 66), ("before-cursor", 130)],
+    "invocation,interrupt_after,commit_seconds",
+    [(None, 128, None), ("marvin-call", 66, 0), ("before-cursor", 130, 0), ("marvin-call", 66, None), ("before-cursor", 130, None)],
 )
 def test_real_advance_charges_and_reuses_every_durable_child(
-    tmp_path, monkeypatch, invocation, interrupt_after
+    tmp_path, monkeypatch, invocation, interrupt_after, commit_seconds
 ):
-    """Crash after a real meter commit, including the instant before cursor settlement."""
+    """Crash after a real meter commit, including the instant before cursor settlement.
+
+    The ledger is committed by time. With an interval of zero every child is durable at once; with the
+    default interval a crash loses the children since the last commit, and they are drawn again.
+    Either way the slots, the ledger and the charges agree, and every durable child is reused.
+    """
     from agenticdd.sampling import radius, sampling
+
+    if commit_seconds is not None:
+        monkeypatch.setattr(runtime, "COMMIT_SECONDS", commit_seconds)
 
     class PowerLoss(BaseException):
         pass
@@ -315,14 +323,11 @@ def test_real_advance_charges_and_reuses_every_durable_child(
     with pytest.raises(PowerLoss):
         runtime.advance(tmp_path, "screen", {}, 0, invocation_id=invocation)
     with runtime._connect(tmp_path) as db:
-        assert (
-            db.execute("SELECT COUNT(*) FROM radius_slots").fetchone()[0]
-            == interrupt_after
-        )
-        assert (
-            db.execute("SELECT COUNT(*) FROM occurrences").fetchone()[0]
-            == interrupt_after
-        )
+        durable = db.execute("SELECT COUNT(*) FROM occurrences").fetchone()[0]
+        assert db.execute("SELECT COUNT(*) FROM radius_slots").fetchone()[0] == durable
+        assert 1 <= durable <= interrupt_after
+        if commit_seconds == 0:
+            assert durable == interrupt_after
         paid = db.execute("SELECT SUM(wall) FROM charges").fetchone()[0]
         assert paid > 0
         assert db.execute("SELECT COUNT(*) FROM radius_evidence").fetchone()[0] == 0
@@ -339,8 +344,8 @@ def test_real_advance_charges_and_reuses_every_durable_child(
         tmp_path, "screen", {}, state["revision"], invocation_id=invocation
     )
     assert result["results"]["screen"]["radius_sweep"]["winners"] == {"a": 0.1}
-    assert len(generated) == 520 - interrupt_after
-    assert verified == 520
+    assert len(generated) == 520 - durable
+    assert verified == interrupt_after + 520 - durable
     with runtime._connect(tmp_path, write=True) as db:
         assert db.execute("SELECT COUNT(*) FROM occurrences").fetchone()[0] == 520
         assert db.execute("SELECT SUM(wall) FROM charges").fetchone()[0] >= paid

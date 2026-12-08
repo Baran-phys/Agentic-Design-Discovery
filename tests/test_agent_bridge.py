@@ -127,3 +127,74 @@ def test_summary_gives_the_end_of_a_campaign_in_plain_numbers(tmp_path, monkeypa
     assert "qualified" in shown and "4285526088018" in shown and "0.0214276" in shown
     assert "data stage" in shown and "FlowTTD" in shown and "FINAL REPORT: best 4285526088018." in shown
     assert str(root / "figures" / "revision-12" / "boosting.png") in shown  # the latest figures
+
+
+def last(output):
+    return output.strip().splitlines()[-1]
+
+
+def test_every_output_of_the_channel_ends_with_the_next_action(campaign, tmp_path):
+    """The last line always names what the agent does next, so that it neither idles nor ends its turn."""
+    root = campaign
+    reply = tmp_path / "r.json"
+    reply.write_text(json.dumps({"content": "", "tool_calls": [{"name": "inspect_discovery", "arguments": {}}]}))
+    assert last(bridge(root, "reply", reply)).startswith("NEXT: next")  # nothing was requested yet
+
+    first = bridge(root, "next")
+    assert last(first).startswith("NEXT: reply") and f"agenticdd-marvin {root} reply" in last(first)
+    assert last(bridge(root, "reply", reply)).startswith("NEXT: reply")  # the tool result is shown; Marvin replies again
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json")
+    assert last(bridge(root, "reply", bad)).startswith("NEXT: reply")
+    text_only = tmp_path / "text.json"
+    text_only.write_text(json.dumps({"content": "Final report: done.", "tool_calls": []}))
+    refused = bridge(root, "reply", text_only)
+    assert "REFUSED" in refused and last(refused).startswith("NEXT: reply")
+
+    ask = tmp_path / "ask.json"
+    ask.write_text(json.dumps({"content": "I need a decision.", "tool_calls": [{"name": "ask_mathematician", "arguments": {
+        "question": "May I use the cubic lattice as a prior?", "evidence": "none yet", "default_if_no_answer": "no"}}]}))
+    shown = bridge(root, "reply", ask)
+    if "PAUSED" not in shown:
+        shown = bridge(root, "next")
+    assert last(shown).startswith("NEXT: answer") and "ask your user" in last(shown)
+    assert last(bridge(root, "answer", "Yes, use it.")).startswith("NEXT: reply")
+    assert last(bridge(root, "summary")).startswith("NEXT: next")  # the campaign has not ended
+
+
+def test_the_next_action_while_the_host_works_and_at_the_end(tmp_path, monkeypatch, capsys):
+    import os
+
+    from agenticdd import agent_bridge
+
+    root = tmp_path / "c"
+    root.mkdir()
+    home = agent_bridge._home(root)
+    agent_bridge._save(home, {**agent_bridge._state(home), "pending": os.getpid()})  # a call that is still running
+    agent_bridge.wait(root, seconds=0)
+    assert last(capsys.readouterr().out) == f"NEXT: wait   (run: agenticdd-marvin {root} wait)"
+
+    agent_bridge._save(home, {**agent_bridge._state(home), "pending": None})
+    ended = {"status": "completed", "final_message": "FINAL REPORT", "n_steps": 3}
+
+    def host(command, *args):
+        if command == "request":
+            return {"error": "RuntimeError: no model turn available: completed"}
+        if command == "status":
+            return ended
+        return {"phase": "qualified", "stop_reason": "capture_and_live_minimum", "pause": None, "best_by_stage": {}}
+
+    monkeypatch.setattr(agent_bridge, "_cli", host)
+    agent_bridge.show(root)
+    assert last(capsys.readouterr().out) == f"NEXT: summary   (run: agenticdd-marvin {root} summary)"
+    agent_bridge.summary(root)
+    assert last(capsys.readouterr().out).startswith("NEXT: report")
+
+    ended = {"status": "failed", "search_stop_reason": "hard_wall_deadline"}
+    agent_bridge.show(root)
+    assert last(capsys.readouterr().out).startswith("NEXT: summary")
+
+    monkeypatch.setattr(agent_bridge, "_cli", lambda command, *args: {"error": "the ledger is locked"} if command == "request" else {})
+    agent_bridge.show(root)
+    assert last(capsys.readouterr().out).startswith("NEXT: stop")

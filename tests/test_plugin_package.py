@@ -31,7 +31,7 @@ def test_the_skill_names_its_files_and_the_commands_it_uses_exist():
         assert (skill / file).is_file() and file.split("/")[-1] in text
     everything = "".join((skill / f).read_text() for f in ("SKILL.md", "contract.md", "own-problem.md", "campaign.md"))
     for command in ("contract families", "contract new", "problem new", "problem check", "problem freeze", "agenticdd create",
-                    "--rehearsal --floors tutorial --development --model coding-agent"):
+                    '--rehearsal --floors tutorial --development --model "MODEL"'):
         assert command in everything, command
     for verb in ("next", "reply", "wait", "again", "answer", "summary"):
         assert f"M ROOT {verb}" in everything

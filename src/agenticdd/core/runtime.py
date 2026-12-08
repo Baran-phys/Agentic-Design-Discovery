@@ -47,6 +47,22 @@ def _cpu():
     return time.process_time() + usage.ru_utime + usage.ru_stime
 
 
+COMMIT_SECONDS = 0.25
+
+
+class CommitPace:
+    """Says when the ledger is due for a commit: at once the first time, then every ``interval`` seconds."""
+
+    def __init__(self, interval):
+        self.interval, self.last = interval, None
+
+    def due(self, now):
+        if self.last is None or now - self.last >= self.interval:
+            self.last = now
+            return True
+        return False
+
+
 @contextmanager
 def _connect(root, *, write=False, create=False):
     path = Path(root) / DATABASE
@@ -1336,6 +1352,7 @@ def advance(
         verify_draw = _observer(db, s, task, action, recipe, remaining, independent)
         meter = StreamMeter(db, gpu_count, meter_start, meter_cpu, (action, recipe))
         observed = 0
+        pace = CommitPace(COMMIT_SECONDS)
 
         def observe(
             raw,
@@ -1366,7 +1383,10 @@ def advance(
             finally:
                 meter.tick((stage, stream_recipe))
                 observed += 1
-                if invocation_id is not None or observed % 128 == 0:
+                # A supervised stage may be killed at its deadline, and what is committed survives. Committing
+                # every design made the stage wait for the disk (four fsyncs each, far more on a network file
+                # system), so commit by time: a kill loses at most COMMIT_SECONDS of verified designs.
+                if pace.due(time.monotonic()) if invocation_id is not None else observed % 128 == 0:
                     db.commit()
 
         if action == "acquire" and "train_per_run_max" in s["profile"]:

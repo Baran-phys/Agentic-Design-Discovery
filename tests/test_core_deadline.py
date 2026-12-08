@@ -241,3 +241,35 @@ def test_recovery_keeps_prior_actions_and_only_bills_the_unmeasured_tail(tmp_pat
     assert recovered["measured_seconds"]["actions_wall"] == pytest.approx(7 + elapsed)
     assert recovered["measured_seconds"]["cpu"] == 6
     assert recovered["measured_seconds"]["cpu_complete"] is False
+
+
+def test_a_supervised_stage_commits_the_ledger_by_time_not_once_per_design(tmp_path, monkeypatch):
+    """One commit per verified design made the data stage wait for the disk (four fsyncs each).
+
+    On the supervised route the ledger is now committed when a quarter of a second has passed since the last
+    commit, and at once for the first design of a stage, so that a killed stage loses at most that much work.
+    """
+    import sqlite3
+
+    root = tmp_path / "campaign"
+    campaign(root, order=4)  # 330 classes: small enough for the host to enumerate
+    commits = []
+    connect = sqlite3.connect
+
+    def counting(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(lambda statement: commits.append(1) if statement.strip().upper() == "COMMIT" else None)
+        return db
+
+    monkeypatch.setattr(runtime.sqlite3, "connect", counting)
+    done = runtime.advance(root, "enumerate", {}, 0, invocation_id="pacing")
+    evaluations = done["draws"]
+    assert evaluations >= 100
+    with runtime._connect(root) as db:  # nothing is lost when the stage ends normally
+        assert db.execute("SELECT COUNT(*) FROM occurrences").fetchone()[0] == evaluations
+    assert len(commits) < evaluations / 4, (len(commits), evaluations)
+
+    pace = runtime.CommitPace(0.25)
+    assert pace.due(10.0)                        # the first design of a stage is committed at once
+    assert not pace.due(10.1) and not pace.due(10.24)
+    assert pace.due(10.25) and not pace.due(10.3) and pace.due(10.6)
