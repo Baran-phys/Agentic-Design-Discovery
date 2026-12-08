@@ -4,16 +4,24 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agenticdd"
-version = "1.0.0"
+version = "1.0.5"
 description = "Agentic design discovery: Marvin, an LLM, drives a flow-based discovery engine (FlowTTD) under an exact verifier"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [{name = "Baran Hashemi"}]
-dependencies = []
+# `pip install agenticdd` gives everything a campaign needs, with the Heilbronn problem of the tutorial.
+dependencies = [
+    "numpy>=1.24", "scipy>=1.10", "torch>=2.2", "matplotlib>=3.6", "tiktoken>=0.7", "networkx>=2.8",
+    "x-transformers>=1.39", "scikit-learn>=1.2", "threadpoolctl>=3", "nevergrad>=1.0.12,<2", "smac==2.4.1",
+    "ConfigSpace==1.2.2", "agenticdd-heilbronn>=1.0.5",
+]
+
+[project.urls]
+Homepage = "https://github.com/Baran-phys/Agentic-Design-Discovery"
 
 [project.optional-dependencies]
-engine = ["numpy>=1.24", "scipy>=1.10", "torch>=2.2", "matplotlib>=3.6", "tiktoken>=0.7", "networkx>=2.8", "x-transformers>=1.39", "scikit-learn>=1.2", "threadpoolctl>=3", "nevergrad>=1.0.12,<2", "smac==2.4.1", "ConfigSpace==1.2.2"]
+engine = []  # kept so that earlier instructions with agenticdd[engine] still work
 providers = ["openai>=1.50", "anthropic>=0.40"]
 test = ["pytest>=7", "httpx>=0.27"]
 

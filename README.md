@@ -42,7 +42,7 @@ Then write, for example:
 
 What happens:
 
-1. **Engine.** On first use the agent asks to install the engine into `~/.agenticdd` (about a gigabyte, a few minutes).
+1. **Engine.** AgenticDD is an ordinary Python package: `pip install agenticdd`. On first use the agent looks for it in your Python environment and asks before installing it. With PyTorch already present the download is about 100 MB; otherwise about 300 MB (about 1.2 GB on disk, most of it PyTorch).
 2. **Contract.** The agent studies your problem, asks what it needs, and shows you the contract in plain words: design, reward, target, time and CPUs. It proposes a clock of two hours, which is an upper bound: a campaign ends by itself when capture and the minimum of FlowTTD are done (15 to 30 minutes for Heilbronn with 13 points in the measured campaigns). The host's pilot times your problem on your machine and says when the clock must be longer. No clock runs yet. The campaign starts only after your yes.
 3. **Campaign.** The model you started the chat with plays Marvin through the host's channel. The pipeline, the floors and the gates are those described below. Questions of Marvin's reach you in the chat.
 4. **End.** You get Marvin's final report, the best value of each stage and two figures. Campaigns are kept in `~/AgenticDD/`.
@@ -54,11 +54,20 @@ The agent can read your files, and the campaign folder holds the sealed referenc
 ## Install by hand
 
 ```bash
+pip install agenticdd      # into an environment of your choice; Python 3.10 or newer
+agenticdd doctor           # checks the installation and prints the paths of its commands
+```
+
+On Linux without PyTorch, install the CPU build first, or pip fetches the GPU build of about 2.5 GB: `pip install torch --index-url https://download.pytorch.org/whl/cpu`.
+
+From a checkout, for development:
+
+```bash
 git clone https://github.com/Baran-phys/Agentic-Design-Discovery.git
 cd Agentic-Design-Discovery
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[engine,providers,test]"
-pip install ./examples/heilbronn          # the example problem
+pip install ./examples/heilbronn          # the example problem (first: the engine depends on it)
+pip install -e ".[providers,test]"
 ```
 
 Python 3.10 or newer. A GPU is not needed for the tutorial.

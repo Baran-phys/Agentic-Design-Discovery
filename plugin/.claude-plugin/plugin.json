@@ -1,7 +1,7 @@
 {
   "name": "agenticdd",
   "description": "AgenticDD (Agentic Design Discovery): describe a mathematical design problem in words; the agent, as Marvin, writes the contract with you and runs a FlowTTD discovery campaign under an exact verifier.",
-  "version": "1.0.0",
+  "version": "1.0.5",
   "author": {"name": "Baran Hashemi"},
   "homepage": "https://github.com/Baran-phys/Agentic-Design-Discovery",
   "repository": "https://github.com/Baran-phys/Agentic-Design-Discovery",

@@ -11,7 +11,7 @@ You do not change the pipeline, the verifier or the host's code. Your work has f
 
 | Phase | What happens | Read |
 |---|---|---|
-| 1. Engine | Install or check the engine on this machine | below |
+| 1. Engine | Check that the Python package `agenticdd` is installed, or install it with pip | below |
 | 2. Contract | Understand the problem, fill the contract, get the mathematician's yes. No clock runs | `contract.md` |
 | 2b. Own problem | Only if the problem is not a shipped family: build and test its exact verifier | `own-problem.md` |
 | 3. Campaign | Create the campaign and play Marvin through the host's channel | `campaign.md` |
@@ -19,22 +19,27 @@ You do not change the pipeline, the verifier or the host's code. Your work has f
 
 The files are in the folder of this skill.
 
-## Paths
-
-- The engine lives in `~/.agenticdd/venv`. Call its commands by full path, for example `~/.agenticdd/venv/bin/agenticdd` and `~/.agenticdd/venv/bin/agenticdd-marvin`. They are not on the PATH.
-- Campaigns go to `~/AgenticDD/NAME/`, with a short name without spaces that you choose from the problem (for example `heilbronn-13`). If the folder exists, add a number.
-
 ## Phase 1: the engine
 
-Run the setup script of this skill:
+AgenticDD is an ordinary Python package: `pip install agenticdd`. Handle it as you would any package your user asks you to run. Below, `PYTHON` is the Python of the environment you choose.
 
-```bash
-sh "<folder of this skill>/scripts/setup.sh"
-```
+1. **Look first.** Take the Python environment you would normally use for this user: an active virtual or conda environment, a project environment, or `python3`. Run `PYTHON -m agenticdd doctor`. Try `~/.agenticdd/venv/bin/python -m agenticdd doctor` too: an earlier session may have made that environment. If one of them prints `AgenticDD ... ready`, go to step 4.
+2. **Choose where to install.** If the user already works in an environment of their own that is not the system Python and not the conda base, install there. Otherwise create one with `python3 -m venv ~/.agenticdd/venv` (Python 3.10 to 3.13). Never install into the system Python or the conda base without the mathematician's explicit yes: the installation can change the versions of their other packages.
+3. **Install.** Tell the mathematician in one sentence what you will do and how large it is, and ask for their go-ahead. If the environment already has PyTorch 2.2 or newer, pip reuses it and downloads about 100 MB. Otherwise it downloads about 300 MB and uses about 1.2 GB on disk, most of it PyTorch. Then:
 
-- If it prints `AgenticDD engine ready`, go on.
-- The first installation downloads about a gigabyte (Python packages, among them PyTorch) into `~/.agenticdd` and takes a few minutes. Tell the mathematician this in one sentence **before** you run it, and ask for their go-ahead.
-- If it fails, show the last lines of its output to the mathematician and stop. Do not try other ways of installing.
+   ```bash
+   PYTHON -m pip install agenticdd
+   ```
+
+   On Linux without PyTorch, run `PYTHON -m pip install torch --index-url https://download.pytorch.org/whl/cpu` first; otherwise pip fetches the GPU build, about 2.5 GB. To update an existing installation: `PYTHON -m pip install --upgrade agenticdd`.
+4. **Remember the commands.** `PYTHON -m agenticdd doctor` prints the full paths of the two commands, `agenticdd` and `agenticdd-marvin`. Your shell starts fresh with every call, so an activated environment does not last: use these full paths in every later call. In the other files of this skill, `agenticdd` and `agenticdd-marvin` stand for them.
+
+If the installation fails, show the last lines of the output to the mathematician and stop. `scripts/setup.sh` in the folder of this skill is a fallback that installs from the repository into `~/.agenticdd/venv`; use it only when the package index cannot be reached.
+
+## Where things go
+
+- Campaigns go to `~/AgenticDD/NAME/`, with a short name without spaces that you choose from the problem (for example `heilbronn-13`). If the folder exists, add a number. A campaign folder can take a gigabyte or more.
+- Problems of the mathematician's own go to `~/.agenticdd/problems/`.
 
 ## How to talk to the mathematician
 

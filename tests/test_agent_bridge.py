@@ -141,7 +141,8 @@ def test_every_output_of_the_channel_ends_with_the_next_action(campaign, tmp_pat
     assert last(bridge(root, "reply", reply)).startswith("NEXT: next")  # nothing was requested yet
 
     first = bridge(root, "next")
-    assert last(first).startswith("NEXT: reply") and f"agenticdd-marvin {root} reply" in last(first)
+    # The line names the channel command exactly as it was started here, so that it can be run as printed.
+    assert last(first).startswith("NEXT: reply") and f"{sys.executable} -m agenticdd.agent_bridge {root} reply" in last(first)
     assert last(bridge(root, "reply", reply)).startswith("NEXT: reply")  # the tool result is shown; Marvin replies again
 
     bad = tmp_path / "bad.json"
@@ -173,7 +174,7 @@ def test_the_next_action_while_the_host_works_and_at_the_end(tmp_path, monkeypat
     home = agent_bridge._home(root)
     agent_bridge._save(home, {**agent_bridge._state(home), "pending": os.getpid()})  # a call that is still running
     agent_bridge.wait(root, seconds=0)
-    assert last(capsys.readouterr().out) == f"NEXT: wait   (run: agenticdd-marvin {root} wait)"
+    assert last(capsys.readouterr().out) == f"NEXT: wait   (run: {agent_bridge._me()} {root} wait)"
 
     agent_bridge._save(home, {**agent_bridge._state(home), "pending": None})
     ended = {"status": "completed", "final_message": "FINAL REPORT", "n_steps": 3}
@@ -187,7 +188,7 @@ def test_the_next_action_while_the_host_works_and_at_the_end(tmp_path, monkeypat
 
     monkeypatch.setattr(agent_bridge, "_cli", host)
     agent_bridge.show(root)
-    assert last(capsys.readouterr().out) == f"NEXT: summary   (run: agenticdd-marvin {root} summary)"
+    assert last(capsys.readouterr().out) == f"NEXT: summary   (run: {agent_bridge._me()} {root} summary)"
     agent_bridge.summary(root)
     assert last(capsys.readouterr().out).startswith("NEXT: report")
 
@@ -198,3 +199,16 @@ def test_the_next_action_while_the_host_works_and_at_the_end(tmp_path, monkeypat
     monkeypatch.setattr(agent_bridge, "_cli", lambda command, *args: {"error": "the ledger is locked"} if command == "request" else {})
     agent_bridge.show(root)
     assert last(capsys.readouterr().out).startswith("NEXT: stop")
+
+
+def test_the_channel_names_itself_by_the_full_path_of_the_installed_command(monkeypatch, tmp_path):
+    """Each shell call of an agent starts fresh; a bare command name works only if the environment is on the PATH."""
+    from agenticdd import agent_bridge
+
+    command = tmp_path / "bin" / "agenticdd-marvin"
+    command.parent.mkdir()
+    command.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(sys, "argv", [str(command), "ROOT", "next"])
+    assert agent_bridge._me() == str(command)
+    monkeypatch.setattr(sys, "argv", ["/somewhere/agenticdd/agent_bridge.py", "ROOT", "next"])
+    assert agent_bridge._me() == f"{sys.executable} -m agenticdd.agent_bridge"

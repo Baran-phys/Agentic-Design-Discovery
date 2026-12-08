@@ -33,6 +33,9 @@ def test_the_skill_names_its_files_and_the_commands_it_uses_exist():
     for command in ("contract families", "contract new", "problem new", "problem check", "problem freeze", "agenticdd create",
                     '--rehearsal --floors tutorial --development --model "MODEL"'):
         assert command in everything, command
+    for phrase in ("PYTHON -m pip install agenticdd", "PYTHON -m agenticdd doctor", "download.pytorch.org/whl/cpu"):
+        assert phrase in everything, phrase
+    assert "venv/bin/agenticdd" not in everything  # the commands are those of the environment the agent chose
     for verb in ("next", "reply", "wait", "again", "answer", "summary"):
         assert f"M ROOT {verb}" in everything
     assert os.access(skill / "scripts" / "setup.sh", os.X_OK)

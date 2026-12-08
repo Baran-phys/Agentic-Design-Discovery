@@ -72,12 +72,20 @@ def _alive(pid):
     return True
 
 
+def _me():
+    """This command as it can be run from a fresh shell: the installed script by its full path, else the module form."""
+    started = Path(sys.argv[0])
+    if started.name.startswith("agenticdd-marvin") and started.is_file():
+        return str(started.resolve())
+    return f"{sys.executable} -m agenticdd.agent_bridge"
+
+
 NEXT = {
-    "reply": "write Marvin's reply to a JSON file and run: agenticdd-marvin {root} reply FILE.json",
-    "wait": "run: agenticdd-marvin {root} wait",
-    "next": "run: agenticdd-marvin {root} next",
-    "answer": "ask your user the question above, then run: agenticdd-marvin {root} answer \"THEIR ANSWER\"",
-    "summary": "run: agenticdd-marvin {root} summary",
+    "reply": "write Marvin's reply to a JSON file and run: {me} {root} reply FILE.json",
+    "wait": "run: {me} {root} wait",
+    "next": "run: {me} {root} next",
+    "answer": "ask your user the question above, then run: {me} {root} answer \"THEIR ANSWER\"",
+    "summary": "run: {me} {root} summary",
     "report": "the campaign has ended; tell your user what the summary above shows. No further channel command",
     "stop": "show the message above to your user and stop; do not retry in a loop",
 }
@@ -85,7 +93,7 @@ NEXT = {
 
 def _next(root, action):
     """The last line of every output: what the agent does next. It never has to guess, idle or end its turn."""
-    print(f"NEXT: {action}   ({NEXT[action].format(root=root)})")
+    print(f"NEXT: {action}   ({NEXT[action].format(root=root, me=_me())})")
 
 
 def _pause(root):
@@ -115,7 +123,7 @@ def show(root, again=False):
         if pause:
             print("PAUSED: Marvin (you) asked the mathematician a question. Put it to your user now, in your own words,\n"
                   "with the evidence and the default, and pass the answer on with:\n"
-                  f"    agenticdd-marvin {root} answer \"<the user's answer>\"\n\n"
+                  f"    {_me()} {root} answer \"<the user's answer>\"\n\n"
                   + json.dumps({k: pause.get(k) for k in ("question", "evidence", "default_if_no_answer", "payload")}, indent=1))
             return _next(root, "answer")
         session = _cli("status", root)
@@ -174,7 +182,7 @@ def wait(root, seconds=WAIT_SECONDS):
         time.sleep(2)
     st = _state(home)
     if st.get("pending"):
-        print(f"STILL RUNNING: the host is still executing your last call. Run `agenticdd-marvin {root} wait` again.")
+        print(f"STILL RUNNING: the host is still executing your last call. Run `{_me()} {root} wait` again.")
         return _next(root, "wait")
     error = (home / "respond.err").read_text().strip() if (home / "respond.err").is_file() else ""
     if "Traceback" in error or "error:" in error.lower():
@@ -186,10 +194,10 @@ def reply(root, path):
     home = _home(root)
     st = _state(home)
     if st.get("pending") and _alive(st["pending"]):
-        print(f"Your previous reply is still being processed. Run `agenticdd-marvin {root} wait`.")
+        print(f"Your previous reply is still being processed. Run `{_me()} {root} wait`.")
         return _next(root, "wait")
     if "request_id" not in st:
-        print(f"Run `agenticdd-marvin {root} next` first.")
+        print(f"Run `{_me()} {root} next` first.")
         return _next(root, "next")
     try:
         answer = json.loads(Path(path).read_text())

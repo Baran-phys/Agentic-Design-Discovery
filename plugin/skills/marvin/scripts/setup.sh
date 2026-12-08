@@ -1,5 +1,7 @@
 #!/bin/sh
-# Install or check the AgenticDD engine in its own environment.
+# Fallback: install or check the AgenticDD engine from the repository, in its own environment.
+# The usual way is `pip install agenticdd` (see SKILL.md). Use this script only when the package index
+# cannot be reached or a development version is wanted.
 #
 #   sh setup.sh            install if needed, then check
 #   sh setup.sh --update   reinstall the engine from the repository
@@ -60,13 +62,14 @@ if [ "$(uname -s)" = "Linux" ]; then
     $PIP torch --index-url https://download.pytorch.org/whl/cpu || echo "The CPU build of PyTorch was not reachable; the default build is installed instead."
 fi
 
-echo "Installing the engine (the first installation downloads about a gigabyte)"
+echo "Installing the engine (about 300 MB of download when PyTorch is not there yet; about 1.2 GB on disk)"
+# The Heilbronn problem first: the engine depends on it.
 if [ -n "$SOURCE" ]; then
-    $PIP "$SOURCE[engine]"
     $PIP "$SOURCE/examples/heilbronn"
+    $PIP "$SOURCE"
 else
-    $PIP "agenticdd[engine] @ $ARCHIVE"
     $PIP "agenticdd-heilbronn @ $ARCHIVE#subdirectory=examples/heilbronn"
+    $PIP "agenticdd @ $ARCHIVE"
 fi
 
 if check; then

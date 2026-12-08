@@ -4,6 +4,7 @@
     COMMAND ROOT [options]                     operate a campaign (inspect, run, request, respond, ...)
     contract families | new [options]          write a contract and show it in plain words (no campaign yet)
     problem new | check | freeze NAME          set up a problem of your own, with its exact verifier
+    doctor                                     is this Python environment ready, and where are its commands
     discovery admit|move-trial|... [options]   package admission and the other discovery commands
 """
 import argparse
@@ -25,6 +26,9 @@ def main(argv=None):
     if args[:1] == ["contract"]:
         from agenticdd.contract_new import main as contract_main
         return contract_main(args[1:])
+    if args[:1] == ["doctor"]:
+        from agenticdd.doctor import main as doctor_main
+        return doctor_main(args[1:])
     if args[:1] == ["problem"]:
         from agenticdd.problem_tools import main as problem_main
         return problem_main(args[1:])

@@ -17,7 +17,7 @@ Read everything the mathematician gave you: their text, an attached paper, a web
 ## 2. Find the family
 
 ```bash
-~/.agenticdd/venv/bin/agenticdd contract families
+agenticdd contract families
 ```
 
 | Family | Problem | Parameter | Reward and target |
@@ -31,7 +31,7 @@ If the problem is one of these, go on with step 3. If it is not, tell the mathem
 
 ```bash
 mkdir -p ~/AgenticDD
-~/.agenticdd/venv/bin/agenticdd contract new --family heilbronn-square --count 13 \
+agenticdd contract new --family heilbronn-square --count 13 \
     --wall 7200 --cpus 8 --out ~/AgenticDD/NAME.contract.json \
     --brief-out ~/AgenticDD/NAME.brief.md --notes "the mathematician's own remarks, in their words"
 ```

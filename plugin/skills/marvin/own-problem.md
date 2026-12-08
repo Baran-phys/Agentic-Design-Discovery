@@ -26,7 +26,7 @@ Say plainly, and stop, when a problem does not fit: a design of variable size, a
 
 ## Steps
 
-`A` is `~/.agenticdd/venv/bin/agenticdd`. Choose a short NAME in lower-case letters, digits and hyphens.
+`A` is the command `agenticdd`, by the full path that `agenticdd doctor` printed. Choose a short NAME in lower-case letters, digits and hyphens.
 
 1. **Template.** `A problem new NAME --kind real` (or `sequence`, `graph`, `permutation`). It writes a small working problem to `~/.agenticdd/problems/NAME/`: the problem file, the checker file and `examples.json`.
 2. **The problem file.** Edit the declarations (size; grid, alphabet or edge values; `REWARD_MAX`, `REWARD_UNIT`), the function `reward(design)` and, if there are constraints, `valid(design)`. Write the four sentences `QUESTION`, `DESIGN`, `REWARD` and `NEW` in the mathematician's words: they become the contract in plain words. If designs that differ by a symmetry count as the same, define `key(design)` so that it returns the same string for all of them.

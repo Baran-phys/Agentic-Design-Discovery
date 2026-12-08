@@ -5,12 +5,12 @@
 Only after the mathematician's explicit yes to the contract:
 
 ```bash
-~/.agenticdd/venv/bin/agenticdd create ~/AgenticDD/NAME \
+agenticdd create ~/AgenticDD/NAME \
     --contract ~/AgenticDD/NAME.contract.json --brief ~/AgenticDD/NAME.brief.md \
     --rehearsal --floors tutorial --development --model "MODEL"
 ```
 
-Replace MODEL by the name of the model you are, as your application shows it (if you do not know it, write `coding-agent`). It is only a label: the ledger records which model played Marvin. Use exactly these options otherwise. They select the tutorial floors and record a failed gate without stopping the campaign. The clock starts now and runs in real time, also while you think. Below, `ROOT` is `~/AgenticDD/NAME` and `M` is `~/.agenticdd/venv/bin/agenticdd-marvin`.
+Replace MODEL by the name of the model you are, as your application shows it (if you do not know it, write `coding-agent`). It is only a label: the ledger records which model played Marvin. Use exactly these options otherwise. They select the tutorial floors and record a failed gate without stopping the campaign. The clock starts now and runs in real time, also while you think. Below, `ROOT` is `~/AgenticDD/NAME` and `M` is the command `agenticdd-marvin`, by the full path that `agenticdd doctor` printed. The last line of every output of the channel shows that command in full.
 
 From this moment you are Marvin, and only the channel below connects you to the campaign.
 
