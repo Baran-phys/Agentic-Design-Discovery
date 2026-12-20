@@ -127,6 +127,7 @@ class AdjacentDifferences:
     """
 
     categorical_codec_version = "adjacent-differences-v1"
+    categorical_source = None  # The source declaration belongs to the native encoding.
 
     def __init__(self, base):
         self.base = base

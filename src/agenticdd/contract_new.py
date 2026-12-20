@@ -114,6 +114,13 @@ def new(family, params, *, target=None, wall, cpus, out, gpus=0):
                          "(usually the best value known to the mathematician, in the reward's unit)")
     contract = {"agenticdd": 1, **sections, "target": target,
                 "budget": {"wall_seconds": wall, "cpu_count": cpus, "gpu_count": gpus}}
+    if info.get("fast_reward") is True:
+        from agenticdd.core import exact
+
+        seconds = info.get("median_seconds_per_exact_check")
+        if seconds is not None:
+            contract["verifier"]["median_seconds_per_exact_check"] = seconds
+            contract["verifier"]["final_check_capacity"] = exact.timing(contract)["capacity"]
     _check(contract)
     Path(out).write_text(json.dumps(contract, indent=2) + "\n")
     return summary(family, contract)
@@ -136,6 +143,27 @@ def _text(info, contract, key):
     return info[key].format(**values)
 
 
+def verifier_words(info, contract=None):
+    """Read declarations from the family, independently of the verifier name."""
+    fast, numerical = info.get("fast_reward") is True, info.get("numerical") is True
+    plain = ("(NUMERICAL: floating point, rounded; a second computation must agree up to the declared tolerance; nothing is certified)"
+             if numerical else "(exact; an independent checker must agree before anything is certified)")
+    marvin = (" The reward is numerical (floating point, rounded): report every value as computed, never as certified or exact."
+              if numerical else "")
+    if fast:
+        plain = "(FAST) The search uses a cautious fast reward. Report only confirmed designs." + (
+            " " + plain if numerical else "")
+        marvin = (" The search uses a fast reward. Report the highest independently checked value among "
+                  "confirmed designs and its fast reward. State how many were refuted and whether checks remain." + marvin)
+        if contract:
+            count = contract["verifier"].get("final_check_capacity")
+            detail = (f" The reserve covers {count} checks at the measured speed." if count is not None
+                      else " The first timed check determines how many final checks fit in the reserve.")
+            plain += detail
+            marvin += detail
+    return plain, marvin
+
+
 def summary(family, contract):
     info = _family(family)
     budget = contract["budget"]
@@ -147,10 +175,7 @@ def summary(family, contract):
         f"Reward:      {_text(info, contract, 'reward')} The goal is {direction} it.",
         f"Constraints: {json.dumps(contract['constraints']) if contract['constraints'] else 'none beyond the design format'}",
         f"Target:      {_value(contract['target'], info['unit'])}. Reaching it does not end the campaign.",
-        f"Verifier:    {contract['verifier']['name']} " + (
-            "(NUMERICAL: floating point, rounded; a second computation must agree up to the declared tolerance; nothing is certified)"
-            if "-numerical-" in contract['verifier']['name'] else
-            "(exact; an independent checker must agree before anything is certified)"),
+        f"Verifier:    {contract['verifier']['name']} " + verifier_words(info, contract)[0],
         f"Budget:      {budget['wall_seconds']} seconds of real time from the moment the campaign is created, "
         f"{budget['cpu_count']} CPUs, {budget['gpu_count']} GPUs",
     ]
@@ -170,8 +195,7 @@ def brief(family, contract, notes=""):
         f"**Design.** {_text(info, contract, 'design')}",
         f"**Reward.** {_text(info, contract, 'reward')}",
         f"**Verifier.** `{contract['verifier']['name']}`, with an independent checker."
-        + (" The reward is numerical (floating point, rounded): report every value as computed, never as certified or exact."
-           if "-numerical-" in contract['verifier']['name'] else ""),
+        + verifier_words(info, contract)[1],
         f"**Target.** {_value(contract['target'], info['unit'])}, as confirmed by the mathematician. "
         "Reaching a published value would match the literature; it would not be a discovery. Every stage runs whether or not the target is met.",
         f"**What counts as new.** {info['new']}",
@@ -206,8 +230,12 @@ def clock_need(quote, cpus, shares):
 
     data = quote.get("source_seconds", 0.0) * max(1, cpus)
     sweep = SWEEP_FACTOR * quote["screen_seconds"]
+    panel = CAPTURE_PER_SWEEP * sweep
+    if "capture_cost_ratio" in quote:
+        # Extrapolate the measured single-child cost to include both diagnostics.
+        panel = max(panel * quote["capture_cost_ratio"], quote["planned_capture_seconds"])
     stages = SAFETY * max(data / shares["data_share_default"], sweep / shares["sampling_share_max"],
-                          CAPTURE_PER_SWEEP * sweep / shares["capture_share"])
+                          panel / shares["capture_share"])
     engine = quote["suggested_wall_seconds"] - quote.get("source_seconds", 0.0) + data
     needed = math.ceil(max(engine, stages))
     return dict(data_seconds=data, sweep_seconds=sweep, stage_seconds=stages, engine_seconds=math.ceil(engine),

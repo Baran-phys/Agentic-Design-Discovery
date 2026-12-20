@@ -1,12 +1,14 @@
 """Finite two-site oracle for the categorical sampler and posterior-space NFT."""
 
 import itertools
+import math
 
 import numpy as np
 import pytest
 import torch
 
 from agenticdd import learning
+from agenticdd.core import field
 from agenticdd.policy import FlowPolicy
 
 STATES = list(itertools.product(range(2), range(3)))
@@ -130,6 +132,10 @@ def run_toy(fit_seed):
     task = TwoSite()
     policy = FlowPolicy.for_task(task)
     start = policy.fit(task, STATES, FIT, fit_seed)
+    return reward_updates(task, policy, start)
+
+
+def reward_updates(task, policy, start):
     initial = exact_expected_score(policy, task, start)
     assert max(a + b for a, b in STATES) == 3 and [s for s in STATES if sum(s) == 3] == [(1, 2)]
     results = {"frozen": {"probabilities": score_probabilities(policy, task, start), "updates": 0}}
@@ -152,7 +158,7 @@ def run_toy(fit_seed):
                 reversed_labels = [dict(row, label=1.0 - row["label"]) for row in rows]
                 opposite = policy.update(task, active, start, reversed_labels, NFT, 19)
                 assert exact_expected_score(policy, task, opposite) < initial
-                resumed = FlowPolicy.for_task(task).update(task, active, start, rows, NFT, 19)
+                resumed = type(policy).for_task(task).update(task, active, start, rows, NFT, 19)
                 assert policy.update(task, active, start, rows, NFT, 19) == resumed
             active = policy.update(task, active, start, rows, NFT, 19 + iteration)
             updates += 1
@@ -164,12 +170,132 @@ def run_toy(fit_seed):
 
 @pytest.mark.parametrize("fit_seed", [36, 37, 38])
 def test_reward_updates_increase_exact_expected_score_toward_enumerated_optimum(fit_seed):
-    results = run_toy(fit_seed)
+    assert_reward_gain(run_toy(fit_seed))
+
+
+def assert_reward_gain(results):
     scores = {name: sum(i * p for i, p in enumerate(row["probabilities"])) for name, row in results.items()}
     for row in results.values():
         assert sum(row["probabilities"]) == pytest.approx(1., abs=1e-6)
-    assert scores["true"] > 2.5
-    assert scores["true"] > max(scores["frozen"], scores["shuffled"]) + 0.5
+    assert scores["true"] > 2.5, scores
+    assert scores["true"] > max(scores["frozen"], scores["shuffled"]) + 0.5, scores
+
+
+def fit_transformer(tmp_path, fit_seed, skip):
+    task = TwoSite()
+    task.categorical_source = "independent-uniform"
+    settings = dict(FIT, backend="transformer", model="sequence_attention", heads=2,
+                    block_updates=FIT["updates"])
+    if skip:
+        settings["endpoint_skip"] = "source-posterior-v1"
+    state = dict(device="cpu", root=tmp_path, seed=fit_seed, results={}, contract={"discovery_protocol": 6})
+    rows = [dict(object=s) for s in STATES]
+    held = [dict(object=task.prior(i)[0], root=i) for i in range(len(STATES))]
+    result = field.train(state, task, settings, rows, held, None, lambda: 1.0, fit_seed)
+    policy = field.Policy.for_task(task)
+    start = field.load(tmp_path, result["checkpoint"])
+    model, payload = policy._read(task, start)
+    assert type(model) is field.SequenceField
+    assert payload["architecture"].get("endpoint_skip") == settings.get("endpoint_skip")
+    if skip:
+        arch = payload["architecture"].copy()
+        del arch["endpoint_skip"]
+        plain = field.make_field(arch, "cpu").eval().requires_grad_(False)
+        plain.load_state_dict(model.state_dict())
+        t = 0.5
+        times = torch.full((len(STATES),), t)
+        states = torch.tensor(STATES)
+        expected = plain(times, states)
+        for site, size in enumerate(task.categorical_sizes):
+            correction = math.log(1 - t + t / size) - math.log(t / size)
+            expected[torch.arange(len(states)), site, states[:, site]] += correction
+        torch.testing.assert_close(model(times, states), expected)
+    return task, policy, start
+
+
+@pytest.mark.parametrize("skip", [False, True])
+@pytest.mark.parametrize("fit_seed", [36, 37, 38])
+def test_transformer_reward_updates_raise_exact_expected_score(tmp_path, fit_seed, skip):
+    assert_reward_gain(reward_updates(*fit_transformer(tmp_path, fit_seed, skip)))
+
+
+def local_reward_updates(task, policy, start, radius):
+    # Equal weight on every parent except the two extrema. A uniform archive of
+    # all six states would give uniform starts at every radius.
+    parents = [s for s in STATES if 0 < sum(s) < 3]
+    siblings = 48 // len(parents)
+    starts = torch.tensor([
+        sum(math.prod((1 - radius) * (a == b) + radius / size
+                      for a, b, size in zip(parent, state, task.categorical_sizes))
+            for parent in parents) / len(parents)
+        for state in STATES
+    ], dtype=torch.float64)
+
+    def probabilities(checkpoint):
+        # Sum over all six corrupted starts and six one-step destinations.
+        model, _ = policy._read(task, checkpoint)
+        times = torch.full((len(STATES),), radius)
+        probs = model(times, torch.tensor(STATES)).softmax(-1).double()
+        histogram = [0.] * 4
+        for a, b in STATES:
+            histogram[a + b] += float((starts * probs[:, 0, a] * probs[:, 1, b]).sum())
+        return histogram
+
+    results = {"frozen": {"probabilities": probabilities(start), "updates": 0}}
+    for arm in ("true", "shuffled"):
+        active = start
+        updates = 0
+        for iteration in range(30):
+            rows = []
+            rng = np.random.default_rng(9980 + iteration)
+            for group, parent in enumerate(parents):
+                first = 1700 + 48 * iteration + siblings * group
+                draws = policy.sample_many(task, active, parent, radius, range(first, first + siblings),
+                                           "categorical", 1, {})
+                scores = [sum(raw[0]) for raw in draws]
+                if len(set(scores)) == 1:
+                    continue
+                labels = learning.labels(scores)
+                if arm == "shuffled":
+                    labels = rng.permutation(labels).tolist()
+                rows.extend(dict(raw=raw, parent=parent, radius=radius, label=label, reward=score)
+                            for raw, label, score in zip(draws, labels, scores))
+            if rows:
+                active = policy.update(task, active, start, rows, NFT, 19 + iteration)
+                updates += 1
+        results[arm] = {"probabilities": probabilities(active), "updates": updates}
+    assert probabilities(start) == results["frozen"]["probabilities"]
+    return results
+
+
+@pytest.mark.parametrize("skip", [False, True])
+@pytest.mark.parametrize("fit_seed", [36, 37, 38])
+@pytest.mark.parametrize("radius", [0.25, 0.5])
+def test_transformer_local_reward_updates_raise_exact_expected_score(tmp_path, fit_seed, skip, radius):
+    results = local_reward_updates(*fit_transformer(tmp_path, fit_seed, skip), radius)
+    assert_reward_gain(results)
+
+
+@pytest.mark.parametrize("skip", [False, True])
+def test_transformer_two_step_sampling_matches_enumerated_law(tmp_path, skip):
+    task, policy, start = fit_transformer(tmp_path, 36, skip)
+    model, _ = policy._read(task, start)
+    # Condition on the same initial state as the test below without replacing the prior.
+    seeds = list(itertools.islice((i for i in range(60000) if task.prior(i) == [[1, 2]]), 8192))
+    assert len(seeds) == 8192
+    mass = {(1, 2): 1.0}
+    for time, chance in [(1.0, 0.5), (0.5, 1.0)]:
+        probabilities = model(torch.full((6,), time), torch.tensor(STATES)).softmax(-1).tolist()
+        following = {s: 0.0 for s in STATES}
+        for (a, b), (first, second) in zip(STATES, probabilities):
+            for i, j in STATES:
+                pi = chance * first[i] + (1 - chance) * (i == a)
+                pj = chance * second[j] + (1 - chance) * (j == b)
+                following[i, j] += mass.get((a, b), 0.0) * pi * pj
+        mass = following
+    draws = policy.sample_many(task, start, None, 1.0, seeds, "categorical", 2, {})
+    frequencies = np.bincount([r[0][0] * 3 + r[0][1] for r in draws], minlength=6) / len(draws)
+    np.testing.assert_allclose(frequencies, [mass[s] for s in STATES], atol=0.018)
 
 
 def test_two_step_sampling_matches_the_enumerated_state_dependent_transition_law():

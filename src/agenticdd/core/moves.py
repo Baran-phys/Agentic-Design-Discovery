@@ -9,6 +9,7 @@ from agenticdd.contract import digest, score_value, seed_for
 from agenticdd.learning import select_parent
 from agenticdd.core import field
 from agenticdd.core.flow import _fit
+from agenticdd.flow.discrete import corruption_details, corruption_options
 
 
 def defaults(action, state, task):
@@ -27,9 +28,12 @@ def validate(action, state, task, settings):
     if set(settings) - cfg.keys():
         raise ValueError("unknown move trial settings")
     cfg.update(settings)
-    if state["results"].get("capture", {}).get("passed") is not True or state.get(
-        "phase"
-    ) not in ("group_probe", "live"):
+    passed = state["results"].get("capture", {}).get("passed") is True
+    if "capture" in state.get("contract", {}):
+        from agenticdd.marvin.lifecycle import admitted
+
+        passed = admitted(state)
+    if not passed or state.get("phase") not in ("group_probe", "live"):
         raise ValueError("a move trial requires a passing, current capture")
     if not isinstance(cfg["hypothesis"], str) or not cfg["hypothesis"].strip():
         raise ValueError("Marvin move requires an explicit hypothesis")
@@ -134,6 +138,7 @@ def execute(action, state, task, settings, observe, remaining):
     raw_outcomes = {n: [] for n in names}
     shared = 0.0
     pairs = 0
+    launch = corruption_details(task, sampler, radius)
     for index in range(cfg["pairs"]):
         if remaining() <= 0 or max(spent.values()) >= allotted:
             break
@@ -154,6 +159,7 @@ def execute(action, state, task, settings, observe, remaining):
             sampler["sampler"],
             sampler["steps"],
             sampler["constraints"],
+            **corruption_options(sampler),
         )[0]
         duration = perf_counter() - start
         shared += duration
@@ -166,6 +172,7 @@ def execute(action, state, task, settings, observe, remaining):
                 break
             start = perf_counter()
             origin = dict(
+                **launch,
                 arm=name,
                 pair=index,
                 checkpoint=checkpoint,
@@ -237,6 +244,7 @@ def execute(action, state, task, settings, observe, remaining):
         ties += diff == 0
         losses += diff < 0
     return dict(
+        **launch,
         complete=pairs == cfg["pairs"],
         reason="paired_complete" if pairs == cfg["pairs"] else "move_time_cap",
         checkpoint=checkpoint,

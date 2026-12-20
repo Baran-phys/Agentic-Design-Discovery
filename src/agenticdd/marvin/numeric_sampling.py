@@ -15,7 +15,8 @@ from agenticdd.core.flow import _fit
 from agenticdd.core.sampling import collect, indexed_seeds, _changed
 from agenticdd.sampling.sampling import LaunchSelector, fitted_rows, launcher, matched_edit, sibling_observer, update_best
 from agenticdd.core.posttraining import _archive
-from agenticdd.marvin.lifecycle import local_move_setting, screen_ready
+from agenticdd.flow.discrete import corruption_details
+from agenticdd.marvin.lifecycle import corruption_setting, local_move_setting, screen_ready
 from agenticdd.marvin.numeric_capture import _wire, decide
 
 
@@ -186,6 +187,7 @@ def _paired(
             stage="screen",
             recipe="random_edit",
             origin=dict(
+                corruption_details(task, sampler, radius),
                 parent_key=parent["key"],
                 parent_score=parent["score"],
                 radius=radius,
@@ -240,7 +242,7 @@ def _cell(
     metrics = {a: arm_metrics(g, known) for a, g in groups.items()}
     for arm, m in metrics.items():
         m["mean_edit_size"] = distances[arm] / m["draws"]
-    return dict(radius=radius, checkpoint=checkpoint, arms=metrics)
+    return dict(corruption_details(task, sampler, radius), radius=radius, checkpoint=checkpoint, arms=metrics)
 
 
 def _probe(
@@ -466,6 +468,7 @@ def _capture(state, task, settings, rows, policy, observe, remaining, seed):
     fit = _fit(state)
     sampler = screen.get("sampler", {})
     local_move_setting(state, sampler)
+    corruption_setting(state, sampler, task)
     if (
         not fit.get("complete")
         or not screen_ready(state, screen)
@@ -491,7 +494,14 @@ def _capture(state, task, settings, rows, policy, observe, remaining, seed):
     )
     checkpoint = screen["selected_checkpoint"]
     blob = field.load(state["root"], checkpoint)
-    if "resamples" in p:
+    if "capture" in state["contract"]:
+        from agenticdd.marvin import capture_panel
+
+        decision = capture_panel.evaluate(
+            state, task, settings, rows, policy, observe, remaining, seed,
+            sampler, blob, reference, calibration_seed,
+        )
+    elif "resamples" in p:
         decision = _one_child_panel(
             state,
             task,
@@ -588,8 +598,15 @@ def _capture(state, task, settings, rows, policy, observe, remaining, seed):
         if decision is None:
             decision = decide(reference, draws, training_keys, p, seed=calibration_seed)
     launch = launcher(state, sampler, {**p, "radius": recipe["radius"]}, checkpoint)
+    if "evidence" in decision:
+        decision["evidence"].update(
+            launch_digest=digest(launch), reference_digest=reference_digest,
+            source_fit_checkpoint=fit["checkpoint"],
+        )
+        decision["panel_id"] = digest(decision["evidence"])
     return dict(
         **decision,
+        **corruption_details(task, sampler, recipe["radius"]),
         fit_checkpoint=fit["checkpoint"],
         selected_checkpoint=checkpoint,
         source_fit_checkpoint=fit["checkpoint"],
@@ -610,6 +627,7 @@ def evaluate(action, state, task, settings, observe, remaining, seed):
         return _capture(state, task, settings, rows, policy, observe, remaining, seed)
     sampler = {k: settings[k] for k in ("sampler", "steps", "constraints")}
     sampler.update(local_move_setting(state, settings))
+    sampler.update(corruption_setting(state, settings, task))
     p = state["profile"]
     if len(rows) < settings["parents"]:
         raise ValueError("radius sweep needs distinct fitted parents")
@@ -705,6 +723,7 @@ def evaluate(action, state, task, settings, observe, remaining, seed):
         draws=settings["draws"],
         probe_radius=radius,
         sampler=sampler,
+        **corruption_details(task, sampler, radius),
         resolution_pass=resolution["passed"],
         resolution=resolution,
         plausible=plausible,

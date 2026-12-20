@@ -641,6 +641,8 @@ Response
 
 ## B5. fit and refit
 
+For native categorical tasks declaring `categorical_source="independent-uniform"`, set `{"endpoint_skip":"source-posterior-v1"}` at fit to add the log likelihood ratio to the shown symbol's logit. The setting is off by default and fixed across refits.
+
 <!-- generated:floors-fit -->
 | Component | Registered setting | Value |
 |---|---|---|
@@ -696,6 +698,8 @@ Response
 ## B6. screen and recipe (sampling)
 
 Do the radius sweep first, before any other check.
+
+**Discrete tasks.** The optional setting `corruption` accepts `"bernoulli"` (default) or `"exact-count"`. With `"exact-count"`, the backend selects exactly \(k=\max(1,\lfloor rn+0.5\rfloor)\) of the \(n\) sites uniformly without replacement, where \(r\) is the radius. A selected site may retain its original symbol. The sampler and FlowTTD use effective radius \(k/n\). Consider this option when small radii produce too many copies. Changing the law requires a fresh screen and capture.
 
 <!-- generated:floors-screen -->
 | Component | Registered setting | Value |
@@ -1195,7 +1199,11 @@ Response
 
 **FlowTTD labels and updates.** Each iteration takes parents from the buffer, corrupts each at the radius, and lets the flow produce a sibling group. Siblings are labelled relative to one another by reward. A group whose siblings all tie carries no signal and is skipped. The weights are updated on the labelled groups; better children enter the buffer. The share of informative groups therefore bounds the learning signal.
 
-**Samplers.** Discrete objects: categorical flow with Euler jumps. Continuous objects: midpoint CFM, or Euler PCFM when constraints must hold along the path. At least 64 integration steps. The parent start corrupts each site with probability equal to the radius.
+**Parent selection.** By default each group takes the parent with the highest priority: its best child's reward (its own before the first visit) plus a bonus that shrinks with its visits. Counts restart at every call. A contract with `parent_selection: "lineage-puct-v1"` changes four things: a visit also counts for every ancestor; within an iteration a parent, its ancestors and its descendants are chosen once; each group adds its two best new children; and a state that is not a launch design stays only while it is among the 1,000 best of the whole archive. Counts then persist across `live` calls. The setting is the mathematician's, not yours.
+
+**Fast reward.** A problem may declare that its verifier is a fast, cautious reward and that the exact value comes from its checker. The search then runs on the fast reward. After every action the backend runs the exact check on the best designs, and `exact` in the campaign state shows the best confirmed design with both values, how many designs were refuted and whether a check is still owed. Report the best confirmed design and its exact value, and say how many were refuted. A refuted design is never a result and is not used as a parent again.
+
+**Samplers.** Discrete objects: categorical flow with Euler jumps. Continuous objects: midpoint CFM, or Euler PCFM when constraints must hold along the path. At least 64 integration steps. For categorical designs, the default `bernoulli` law selects each site independently with probability equal to the radius. The `exact-count` law selects exactly \(k\) sites uniformly without replacement, as described in B6. Its effective radius is \(k/n\), where \(n\) is the number of sites. A selected site may retain its original symbol.
 
 **PCFM constraints.** You choose what is projected during sampling: contract constraints, at the contract's values, and the problem's sampler constraints (`read_problem`, section `constraints`), at values that you set and adapt between blocks. A sampler constraint only steers sampling; what is valid stays with the contract and the verifier. Projection is not repair: read the residual before repair. A floor on the reward makes the projection act as an optimizer, so report such a result together with the zero-field control. Euler PCFM costs far more time per sample than midpoint: preview before you choose it.
 <!-- generated:pcfm-format -->

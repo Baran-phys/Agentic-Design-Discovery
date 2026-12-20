@@ -1,0 +1,15 @@
+# Keep local research out of source archives, including automatic test discovery.
+prune docs/superpowers
+prune runs
+exclude scripts/ledger_archive.py
+exclude scripts/lineage_analysis.py
+exclude scripts/lineage_rehearsal.py
+exclude scripts/lineage_replay.py
+exclude scripts/rehearsal_storage.py
+exclude scripts/storage_budget.py
+exclude tests/test_ledger_archive.py
+exclude tests/test_lineage_analysis.py
+exclude tests/test_lineage_rehearsal.py
+exclude tests/test_lineage_replay.py
+exclude tests/test_rehearsal_storage.py
+exclude tests/test_storage_budget.py

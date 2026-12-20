@@ -35,12 +35,30 @@ def floor_profile(version=4):
 
 
 def mathematical_payload(contract):
-    return {name: contract[name] for name in sorted(FIELDS)}
+    fields = FIELDS | ({"capture", "capture_margin"} if "capture" in contract else set())
+    fields |= {"parent_selection"} & contract.keys()
+    return {name: contract[name] for name in sorted(fields)}
 
 
 def validate_contract(c):
+    optional = {"capture", "capture_margin"} & c.keys()
+    if optional:
+        if c.get("discovery_protocol") != 6:
+            raise ValueError("capture and capture_margin require protocol 6")
+        if c.get("capture") not in ("evidence", "gate"):
+            raise ValueError("capture must be evidence or gate when capture settings are present")
+        margin = c.get("capture_margin")
+        if type(margin) not in (int, float) or not 0 <= margin < 1:
+            raise ValueError("capture_margin must be a number in [0,1) when capture is set")
+    if "parent_selection" in c:
+        from agenticdd.sampling.parent_selection import validate
+
+        if c.get("discovery_protocol") != 6:
+            raise ValueError("parent_selection requires protocol 6")
+        validate(c["parent_selection"])
+        optional |= {"parent_selection"}
     if (
-        set(c) != FIELDS | {"discovery_protocol"}
+        set(c) != FIELDS | {"discovery_protocol"} | optional
         or type(c["discovery_protocol"]) is not int
         or c["discovery_protocol"] not in (4, 5, 6)
     ):

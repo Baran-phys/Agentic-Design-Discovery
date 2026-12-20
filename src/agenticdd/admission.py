@@ -154,13 +154,13 @@ def _replay_worker():
     print(json.dumps([checker(spec, obj) for obj in objects], allow_nan=False))
 
 
-def independent_replay(spec, site, objects):
+def independent_replay(spec, site, objects, timeout=60):
     """Run the registered second implementation in a separate interpreter."""
     # Use the same host checkout/interpreter as the caller, but a fresh import table for the checker.
     source = str(Path(__file__).resolve().parents[1])
     command = [sys.executable, "-c", "import sys; sys.path.insert(0,sys.argv[1]); "
                "from agenticdd.admission import _replay_worker; _replay_worker()", source]
-    result = subprocess.run(command, input=encoded([spec, str(site), objects]), capture_output=True, timeout=60)
+    result = subprocess.run(command, input=encoded([spec, str(site), objects]), capture_output=True, timeout=timeout)
     if result.returncode:
         raise ValueError("independent checker process failed: " + result.stderr.decode(errors="replace")[-512:])
     return json.loads(result.stdout)

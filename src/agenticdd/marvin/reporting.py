@@ -1,6 +1,57 @@
 """Report registered settings, selections and physical observations separately."""
 
+import json
+
 from agenticdd.contract import score_value
+
+
+def capture_report(records):
+    """Keep earlier purchases visible after a recipe change or a refit."""
+    lines = ["## Capture evidence"]
+    for record in records:
+        lines.extend(["", f"### Panel {record['attempt']} (alpha {record['alpha']})", ""])
+        if record.get("interrupted"):
+            lines.append("Interrupted before settlement. No admission.")
+            continue
+        packet = record["evidence"]
+        process = packet["process"]
+        counts = process["counts"]
+        lines.extend([
+            f"Panel `{record['panel_id']}` used checkpoint `{packet['selected_checkpoint']}` "
+            f"and recipe `{json.dumps(packet['recipe'], sort_keys=True)}`.",
+            f"The {packet['mode']} panel stopped at {process['draws']} of {process['budget']} "
+            f"learned children with decision **{process['decision']}**. "
+            f"The paired comparisons gave {counts['wins']} wins, {counts['ties']} ties "
+            f"and {counts['losses']} losses.",
+            f"The margin was {packet['margin']}. Split noise was {packet['reference_noise']:.8g} "
+            f"across 200 splits of {packet['reference_runs']} reference runs.",
+        ])
+        if "verdict" in record:
+            lines.append(f"Marvin recorded **{record['verdict']}**. {record['reason']}")
+        elif packet["mode"] == "evidence":
+            lines.append("No verdict was recorded.")
+        lines.extend([
+            "", "Parents were drawn uniformly with replacement. Counts include invalid draws. "
+            f"Copies and distinct classes use `{packet['class_rule']}` on valid designs.",
+            "", "| Arm | Net win vs reference | Wins / ties / losses vs parent | Valid | Copies | Distinct classes |",
+            "|---|---:|---:|---:|---:|---:|",
+        ])
+        for name in ("learned", "prior", "random_edit"):
+            arm = packet["arms"][name]
+            own = arm.get("against_parent")
+            comparison = f"{own['wins']} / {own['ties']} / {own['losses']}" if own else "—"
+            lines.append(f"| {name} | {arm['net_win']} | {comparison} | {arm['valid']} "
+                         f"| {arm['copies']} | {arm['distinct_classes']} |")
+        lines.extend(["", "Reward histograms give counts at each score.", ""])
+        histograms = {"reference": packet["reference_histogram"]}
+        histograms.update({k: v["histogram"] for k, v in packet["arms"].items()})
+        for name, hist in histograms.items():
+            lines.append(f"- {name} " + ", ".join(
+                f"{score} ({hist[score]})" for score in sorted(hist, key=score_value)
+            ))
+        lines.extend(["", "Exact stopping wealth", "",
+                      f"- Pass `{process['pass_wealth']}`", f"- Worse `{process['worse_wealth']}`"])
+    return "\n".join(lines)
 
 
 def floor_table(state, registered):
@@ -34,6 +85,22 @@ def floor_table(state, registered):
         rows[path].update(selected=selection, observed=observation, used=observation)
 
     elapsed = state["contract"]["budget"]["wall_seconds"]
+    mode = state["contract"].get("capture")
+    if mode:
+        for key in ("statistics", "or_better", "mmd_features", "resamples", "copy_fraction_max",
+                    "validity_min", "distinct_class_fraction_min", "bins_max"):
+            rows.pop("capture." + key, None)
+        for name in ("mode", "margin", "reference_noise", "verdict", "decision",
+                     "validity", "copy_fraction", "distinct_class_fraction"):
+            rows["capture." + name] = dict(bound=None, registered_bound=None,
+                                            waiver=None, selected=None, observed=None, used=None)
+        rows["capture.parent_sampling"]["bound"] = "uniform_with_replacement"
+        setrow("capture.mode", mode)
+        setrow("capture.margin", state["contract"]["capture_margin"])
+    rule = state["contract"].get("parent_selection")
+    if rule:
+        rows["flowttd.parent_selection"] = dict(bound=None, registered_bound=None, waiver=None,
+                                                selected=rule, observed=rule, used=rule)
     history = state.get("history", [])
     results = state.get("results", {})
     previous_buffer_refit = 0
@@ -47,23 +114,34 @@ def floor_table(state, registered):
         cfg = row.get("settings", {})
         result = row.get("result", {})
         if action in ("fit", "refit"):
+            architecture = result.get("architecture", {})
             for name in ("width", "depth", "heads"):
                 configured = cfg.get(name)
                 for suffix in ("min", "default"):
                     setrow(
                         f"flow_model.{name}_{suffix}",
                         configured,
-                        result.get("architecture", {}).get(name),
+                        architecture.get(name),
                     )
             setrow(
                 "flow_model.backend",
                 cfg.get("model"),
-                result.get("architecture", {}).get("model"),
+                architecture.get("model"),
             )
             setrow(
                 "flow_model.positional_encoding",
-                observation=result.get("architecture", {}).get("positional_encoding"),
+                observation=architecture.get("positional_encoding"),
             )
+            # This optional architecture setting has no registered floor.
+            if "endpoint_skip" in architecture:
+                rows["flow_model.endpoint_skip"] = dict(
+                    bound=None, registered_bound=None, waiver=None,
+                    selected=cfg.get("endpoint_skip"),
+                    observed=architecture["endpoint_skip"],
+                    used=architecture["endpoint_skip"],
+                )
+            elif "architecture" in result:
+                rows.pop("flow_model.endpoint_skip", None)
             n = result.get("training_rows")
             planned = cfg.get("updates")
             batch = cfg.get("batch_size")
@@ -85,6 +163,13 @@ def floor_table(state, registered):
                     cfg.get(setting) if result.get("updates") else None,
                 )
         elif action == "screen":
+            for name in ("corruption", "effective_radius", "corruption_count"):
+                path = "sampling." + name
+                if name in result:
+                    rows[path] = dict(bound=None, registered_bound=None, waiver=None,
+                                      selected=cfg.get(name), observed=result[name], used=result[name])
+                elif "sampler" in result:
+                    rows.pop(path, None)
             setrow(
                 "sampling.local_move_default",
                 cfg.get("local_move"),
@@ -112,6 +197,20 @@ def floor_table(state, registered):
                 policy["sampling"]["radius_criterion"],
                 result.get("radius_sweep", {}).get("criterion"),
             )
+        elif action == "capture_verdict":
+            setrow("capture.verdict", cfg.get("verdict"), result.get("verdict"))
+        elif action == "capture" and mode:
+            setrow("capture.verdict")
+            setrow("capture.panel_draws", cfg.get("draws"), result.get("draws", 0))
+            alpha = result.get("capture_allocation", {}).get("alpha")
+            setrow("capture.alpha", alpha, alpha)
+            packet = result.get("evidence", {})
+            setrow("capture.reference_noise", None, packet.get("reference_noise"))
+            setrow("capture.reference_runs_min", policy["capture"]["reference_runs_min"],
+                   packet.get("reference_runs"))
+            setrow("capture.parent_sampling", "uniform_with_replacement", result.get("parent_sampling"))
+            for name in ("decision", "validity", "copy_fraction", "distinct_class_fraction"):
+                setrow("capture." + name, None, result.get(name))
         elif action == "capture":
             if "packing_rms" in result:
                 setrow("capture.packing_rms", policy["capture"]["packing_rms"], result["packing_rms"])

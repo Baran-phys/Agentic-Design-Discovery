@@ -398,6 +398,9 @@ def _load(name):
     return problem, checker
 
 
+EXACT_CHECKS = 20  # random designs on which a fast reward is compared with its exact checker
+
+
 def unit_checks(name, designs=200):
     """Run in a fresh interpreter by ``check``. Returns the list of findings; an empty list means passed."""
     problem, checker = _load(name)
@@ -410,21 +413,46 @@ def unit_checks(name, designs=200):
     spec = {"name": name}
     task = problem.Task(spec)
     rewards, seconds, keys = [], [], set()
+    from agenticdd.core import exact
+
+    fast, exact_seconds = exact.enabled(task, 6), []
     for seed in range(designs):
         obj = task.decode(task.prior(seed))
         started = time.perf_counter()
         row = task.verify(obj)
         seconds.append(time.perf_counter() - started)
-        other = checker.replay(spec, obj)
+        skipped = fast and (not row["valid"] or len(exact_seconds) >= EXACT_CHECKS)
+        if skipped:
+            # The exact checker may be slow: it is run on a few designs that the fast reward accepts.
+            other = None
+        else:
+            started = time.perf_counter()
+            other = checker.replay(spec, obj)
+            exact_seconds.append(time.perf_counter() - started)
         if task.verify(obj) != row:
             findings.append(f"seed {seed}: two verifications of the same design differ; the reward must be deterministic "
                             "(fix every random seed inside reward())")
             break
-        if not row["valid"]:
+        if skipped:
+            if not row["valid"]:
+                continue
+        elif fast:
+            # A fast reward may be more cautious than the exact one, never more generous.
+            _, reason = exact.verdict(row, other)
+            if reason in ("invalid", "score"):
+                findings.append(f"seed {seed}: the fast reward accepts a design that the exact check rejects")
+                break
+            if reason == "key":
+                findings.append(f"seed {seed}: verifier and checker give different keys")
+                break
+            if reason == "lower":
+                findings.append(f"seed {seed}: the fast reward exceeds the exact reward ({row['score']} against {other['score']})")
+                break
+        elif not row["valid"]:
             if other.get("valid"):
                 findings.append(f"seed {seed}: the verifier rejects a design that the checker accepts")
             continue
-        if not other.get("valid") or (other["score"], other["key"]) != (row["score"], row["key"]):
+        if not fast and (not other.get("valid") or (other["score"], other["key"]) != (row["score"], row["key"])):
             findings.append(f"seed {seed}: verifier and checker disagree ({row['score']} against {other.get('score')})")
             break
         if task.decode(task.encode(obj)) != obj:
@@ -436,8 +464,11 @@ def unit_checks(name, designs=200):
         rewards.append(row["score"])
         keys.add(row["key"])
     numerical = bool(getattr(task, "numerical", False))
-    notes.update(reward="numerical" if numerical else "exact", random_designs=designs, valid=len(rewards), distinct_rewards=len(set(rewards)), distinct_keys=len(keys),
+    notes.update(reward="fast" if fast else "numerical" if numerical else "exact", random_designs=designs, valid=len(rewards), distinct_rewards=len(set(rewards)), distinct_keys=len(keys),
                  best_random=max(rewards, default=None), median_seconds_per_verification=statistics.median(seconds))
+    if fast:
+        notes.update(exact_checks=len(exact_seconds), numerical=numerical,
+                     median_seconds_per_exact_check=statistics.median(exact_seconds) if exact_seconds else None)
     if len(rewards) < designs // 10:
         findings.append(f"only {len(rewards)} of {designs} random designs are valid: the search cannot start from so few")
     elif len(set(rewards)) < 3:
@@ -452,8 +483,16 @@ def unit_checks(name, designs=200):
     for i, example in enumerate(known):
         row = task.verify(example["design"])
         expected = round(example["reward"] * task.scale) if numerical else example["reward"]
-        seen = checker.replay(spec, example["design"]).get("score")
-        if not row["valid"] or abs(row["score"] - expected) > allowed or seen is None or abs(seen - expected) > allowed:
+        reply = checker.replay(spec, example["design"])
+        seen = reply.get("score") if isinstance(reply, dict) else None
+        if fast:
+            # Known values are exact values: the checker must give them, and the fast reward must not exceed them.
+            if (not row["valid"] or exact.verdict(row, reply)[0] != "confirmed"
+                    or abs(exact.score_value(seen) - expected) > allowed):
+                findings.append(f"known example {i}: expected reward {example['reward']}, the exact check gives "
+                                f"{seen if seen is not None else 'invalid'} and the fast reward "
+                                f"{row['score'] if row['valid'] else 'invalid'}")
+        elif not row["valid"] or abs(row["score"] - expected) > allowed or seen is None or abs(seen - expected) > allowed:
             findings.append(f"known example {i}: expected reward {example['reward']}, the verifier gives "
                             f"{(row['score'] / task.scale if numerical else row['score']) if row['valid'] else 'invalid'}")
     if notes["median_seconds_per_verification"] > 0.02:
@@ -482,21 +521,41 @@ def family(name):
     plain = lambda text: text.replace("{", "{{").replace("}", "}}")
     display = getattr(task, "reward_display", None)
     reward = plain(problem.REWARD)
+    fast = getattr(task, "fast_reward", False) is True
+    seconds = None
+    if fast:
+        path = _folder(name) / "check.json"
+        if path.is_file():
+            record = json.loads(path.read_text())
+            if record["sha256"] == digest(name) and not record["findings"]:
+                seconds = record["notes"].get("median_seconds_per_exact_check")
+        reward = ("The search uses a cautious fast reward. The independent computation checks selected "
+                  "public designs during search and at the end. " + reward)
     if numerical:
         reward = (f"NUMERICAL: computed in floating point and rounded to a multiple of 1/{task.scale}; the values of this "
                   "campaign are computed, not certified. " + reward)
-    return dict(build=build, title=name, question=plain(problem.QUESTION), design=plain(problem.DESIGN), reward=reward,
+    return dict(fast_reward=fast, numerical=numerical, median_seconds_per_exact_check=seconds,
+                build=build, title=name, question=plain(problem.QUESTION), design=plain(problem.DESIGN), reward=reward,
                 unit=(display["label"], display["divide_by"]) if display else ("reward", 1), new=problem.NEW,
                 prior="None is supplied. The verifier of this problem was written by the agent and confirmed by the mathematician.")
 
 
-def miniature(name, seconds=900):
+def miniature(name, seconds=None):
     """A campaign with the smallest floors and no model, through every stage. Returns (passed, account)."""
     from agenticdd import contract_new
 
     with tempfile.TemporaryDirectory(prefix="agenticdd-check-") as scratch:
         scratch = Path(scratch)
-        contract_new.FAMILIES[name] = family(name)
+        info = family(name)
+        if seconds is None:
+            from agenticdd.core import exact
+
+            seconds = 900
+            if info.get("fast_reward") is True:
+                # Allow the full final pass at the measured median, leaving room for slower checks.
+                measured = info.get("median_seconds_per_exact_check")
+                seconds = max(seconds, exact.minimum_check_clock(measured, exact.CHECKS_AT_REPORT))
+        contract_new.FAMILIES[name] = info
         try:
             # The target is the upper bound of the reward, so that the miniature campaign cannot end early by reaching it.
             ceiling = _load(name)[0].Task({"name": name}).reward_max
@@ -516,6 +575,11 @@ def miniature(name, seconds=900):
             return False, "the campaign could not be read:\n" + (ran.stderr or shown.stderr)[-1500:]
         account = {"phase": state["phase"], "stop_reason": state["stop_reason"], "stages_done": list(state["results"]),
                    "best_by_stage": {k: v["score"] for k, v in state["best_by_stage"].items()}}
+        if "exact" in state:  # a fast-reward problem: the stage bests are fast rewards, the exact check has the last word
+            account["note"] = "best_by_stage shows the fast reward; exact shows what the exact check confirmed"
+            account["exact"] = state["exact"]
+            if state["exact"]["refuted"]:
+                return False, json.dumps({**account, "failed": "the checker refuted a fast reward"}, indent=1)
         if state["phase"] not in ("qualified", "target_reached"):
             failed = [f"{k}: {v.get('reason')} {str(v.get('detail', ''))[:300]}" for k, v in state["results"].items()
                       if isinstance(v, dict) and v.get("complete") is False]
@@ -540,7 +604,11 @@ def check(name, with_campaign=True):
     if not findings and notes.get("known_examples", 0) == 0:
         lines.append("NOTE: examples.json holds no design with a known value. Ask the mathematician for at least one; "
                      "without it nothing ties the verifier to the mathematics.")
-    if notes.get("reward") == "numerical":
+    if notes.get("reward") == "fast":
+        lines.append("NOTE: this problem declares a fast reward. The search uses it for every design; the exact check of the "
+                     "checker file runs on new bests and on reported designs. A design is a result only when the exact check "
+                     "confirmed it.")
+    if notes.get("reward") == "numerical" or notes.get("numerical"):
         lines.append("NOTE: the reward of this problem is numerical: computed in floating point and rounded. Verifier and "
                      "checker agree up to the declared tolerance. Say so to the mathematician: the results are computed, not certified.")
     if not findings and with_campaign:

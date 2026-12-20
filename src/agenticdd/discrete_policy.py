@@ -8,12 +8,12 @@ https://arxiv.org/abs/2407.15595. NFT below is a separate categorical method.
 """
 
 import hashlib
-from numbers import Integral
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 
+from agenticdd.flow.discrete import corruption_details, corruption_options, exact_count, get_path, tokens
 from agenticdd.flow.path import sample_time
 
 
@@ -31,20 +31,6 @@ def alphabet_sizes(task):
     if task.symmetry == "set" and len(set(sizes)) != 1:
         raise ValueError("Exchangeable categorical sites must have the same alphabet")
     return list(sizes)
-
-
-def tokens(task, raw_rows, device):
-    sizes = task.categorical_sizes
-    rows = []
-    for raw in raw_rows:
-        row = list(task.categorical_tokens(raw))
-        if (len(row) != len(sizes) or
-            any(isinstance(v, bool) or not isinstance(v, Integral) or not 0 <= v < k for v, k in zip(row, sizes))):
-            raise ValueError("Invalid categorical token or token count for declared alphabets")
-        rows.append(row)
-    if not rows:
-        raise ValueError("Categorical fitting and updates require at least one observation")
-    return torch.tensor(rows, dtype=torch.long, device=device)
 
 
 class CategoricalField(nn.Module):
@@ -85,8 +71,7 @@ class CategoricalField(nn.Module):
 
 
 def mix_tokens(clean, noise, time, rng):
-    choice = torch.rand(clean.shape, generator=rng, device="cpu").to(clean.device)
-    return torch.where(choice < time[:, None], noise, clean)
+    return get_path().interpolate(clean, noise, time, rng)
 
 
 def fit_loss(task, field, targets, batch, rng):
@@ -94,9 +79,10 @@ def fit_loss(task, field, targets, batch, rng):
     indices = torch.randint(len(targets), (batch,), generator=rng)
     clean = targets[indices.to(device)]
     seeds = torch.randint(0, 2**63 - 1, (batch,), generator=rng).tolist()
-    noise = tokens(task, (task.prior(s) for s in seeds), device)
+    path = get_path()
+    noise = path.draw_source(task, seeds, device)
     time = sample_time(batch, "cpu", generator=rng).to(device)
-    logits = field(time, mix_tokens(clean, noise, time, rng))
+    logits = field(time, path.interpolate(clean, noise, time, rng))
     return F.cross_entropy(logits.transpose(1, 2), clean)
 
 
@@ -108,35 +94,30 @@ def _draw_rng(seed):
     return torch.Generator(device="cpu").manual_seed(stream)
 
 
-def sample_many(task, field, parent, radius, seeds, steps, zero, device, block_size):
+def sample_many(task, field, parent, radius, seeds, steps, zero, device, block_size, *, corruption="bernoulli"):
     results = []
     sizes = torch.tensor(task.categorical_sizes, device=device)
-    sites = len(sizes)
+    path = get_path()
+    launch = corruption_details(task, {"corruption": corruption}, radius)
     center = tokens(task, [task.encode(parent)], device) if parent is not None else None
     for start in range(0, len(seeds), block_size):
         batch_seeds = seeds[start:start + block_size]
         streams = [_draw_rng(seed) for seed in batch_seeds]
-
-        def uniform(shape):
-            return torch.stack([torch.rand(shape, dtype=torch.float64, generator=rng) for rng in streams]).to(device)
-
-        state = tokens(task, (task.prior(seed) for seed in batch_seeds), device)
+        state = path.draw_source(task, batch_seeds, device)
         if center is not None:
-            state = torch.where(uniform((sites,)) < radius, state, center)
+            counts = [launch["corruption_count"]] * len(streams) if "corruption_count" in launch else None
+            state = path.corrupt(center, state, radius, streams, counts=counts)
         if not zero:
             count = len(streams)
             # Fixed matrix dimensions keep the network evaluation independent
             # of how the public CLI batches or resumes a stream of seeds.
             for remaining in range(steps, 0, -1):
                 padded = torch.cat((state, state[-1:].expand(block_size - count, -1)))
-                time = torch.full((block_size,), radius * (remaining / steps), device=device)
+                time = torch.full((block_size,), launch["effective_radius"] * (remaining / steps), device=device)
                 probability = field(time, padded)[:count].softmax(-1)
                 if not torch.isfinite(probability).all():
                     raise FloatingPointError("Nonfinite categorical endpoint probabilities")
-                random = uniform((2, sites))
-                cdf = probability.double().cumsum(-1)
-                proposal = (random[:, 0, :, None] >= cdf).sum(-1).minimum(sizes - 1)
-                state = torch.where(random[:, 1] < 1.0 / remaining, proposal, state)
+                state = path.jump(state, probability, remaining, sizes, streams)
         results.extend(task.categorical_raw(row) for row in state.cpu().tolist())
     return results
 
@@ -178,8 +159,20 @@ def update_loss(task, model, old, base, rows, settings, seed, device):
     observed = tokens(task, (row["raw"] for row in rows), device)
     rng = torch.Generator(device="cpu").manual_seed(seed)
     fresh = torch.randint(0, 2**63 - 1, (len(rows),), generator=rng).tolist()
-    noise = tokens(task, (task.prior(k) for k in fresh), device)
-    radii = torch.tensor([r["radius"] for r in rows], dtype=torch.float32, device=device)
+    path = get_path()
+    noise = path.draw_source(task, fresh, device)
+    law = corruption_options(rows[0]).get("corruption", "bernoulli")
+    if any(row.get("corruption", "bernoulli") != law for row in rows):
+        raise ValueError("A FlowTTD batch must use one corruption law")
+    counts = None
+    requested = [row["radius"] for row in rows]
+    if law == "exact-count":
+        sites = len(task.categorical_sizes)
+        counts = [exact_count(sites, radius) for radius in requested]
+        effective = [count / sites for count in counts]
+    else:
+        effective = requested
+    radii = torch.tensor(effective, dtype=torch.float32, device=device)
     if not ((radii > 0) & (radii <= 1)).all() or any(
         r["parent"] is None and r["radius"] != 1.0 for r in rows
     ):
@@ -188,9 +181,9 @@ def update_loss(task, model, old, base, rows, settings, seed, device):
     parent_indices = [i for i, row in enumerate(rows) if row["parent"] is not None]
     if parent_indices:
         centers[parent_indices] = tokens(task, (task.encode(rows[i]["parent"]) for i in parent_indices), device)
-    starts = mix_tokens(centers, noise, radii, rng)
+    starts = path.corrupt(centers, noise, radii, rng, counts=counts)
     time = sample_time(len(rows), "cpu", generator=rng).to(device)
-    state = mix_tokens(observed, starts, time, rng)
+    state = path.interpolate(observed, starts, time, rng)
     clock = time * radii
     with torch.no_grad():
         collection = old(clock, state).softmax(-1)
