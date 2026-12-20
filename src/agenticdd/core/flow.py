@@ -14,7 +14,7 @@ import torch
 from agenticdd import discrete_policy
 from agenticdd.contract import seed_for
 from agenticdd.marvin import lifecycle
-from agenticdd.marvin.lifecycle import local_move_setting
+from agenticdd.marvin.lifecycle import corruption_setting, local_move_setting
 from agenticdd.core import field
 from agenticdd.core.source_codecs import bind_geometry, declared_geometry
 from agenticdd.core.capture import capture_plan as capture_plan, evaluate_plan as evaluate_plan
@@ -199,7 +199,10 @@ def defaults(action, state, task):
         floor = p[action + "_updates"]
         updates = max(floor, math.ceil(p[action + "_passes"] * n / cfg["batch_size"]))
         if action == "refit" and _fit(state):
-            cfg.update({k: v for k, v in _fit(state)["settings"].items() if k in cfg})
+            previous = _fit(state)["settings"]
+            cfg.update({k: v for k, v in previous.items() if k in cfg})
+            if p.get("version") == 6 and "endpoint_skip" in previous:
+                cfg["endpoint_skip"] = previous["endpoint_skip"]
             updates = max(
                 floor, math.ceil(p[action + "_passes"] * n / cfg["batch_size"])
             )
@@ -220,6 +223,7 @@ def defaults(action, state, task):
             sampler=recipe.get("sampler", _sampler(task)),
             constraints=recipe.get("constraints", {}),
             **local_move_setting(state, recipe or None),
+            **corruption_setting(state, recipe, task),
             resolution_draws=p["resolution_draws"],
             radius_grid=list(p["radius_grid"]),
             parents=p["radius_sweep_parents"],
@@ -336,6 +340,23 @@ def _number(value, name, lower, upper, *, inclusive=False):
 def validate(action, state, task, settings):
     p = state["profile"]
     expected = defaults(action, state, task)
+    if "corruption" in settings:
+        if action != "screen":
+            raise ValueError("Set corruption only on screen or recipe")
+        expected.update(corruption_setting(state, settings, task))
+    if "endpoint_skip" in settings or "endpoint_skip" in expected:
+        if (
+            action not in ("fit", "refit")
+            or p.get("version") != 6
+            or state["contract"].get("discovery_protocol") != 6
+        ):
+            raise ValueError("endpoint_skip is a protocol 6 fit setting")
+        if action == "refit" and settings.get("endpoint_skip") != expected.get("endpoint_skip"):
+            raise ValueError("Use a fresh fit to change endpoint_skip")
+        if state.get("codec", "native") != "native":
+            raise ValueError("endpoint_skip requires the native codec")
+        field.validate_endpoint_skip(settings, task=task)
+        expected["endpoint_skip"] = settings["endpoint_skip"]
     if set(settings) != set(expected):
         raise ValueError(f"Unexpected {action} settings; expected {sorted(expected)}")
     if action in ("fit", "refit"):

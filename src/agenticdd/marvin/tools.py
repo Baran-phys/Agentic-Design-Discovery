@@ -9,7 +9,8 @@ import time
 
 from agenticdd.cli import schema
 from agenticdd.contract import digest, encoded, score_value
-from agenticdd.core import ledger, runtime
+from agenticdd.core import exact, ledger, runtime
+from agenticdd.core.ledger import private_keys as _private_keys
 from agenticdd.marvin import prompt
 
 ORIGINS = ("prior", "optimizer", "marvin", "FlowTTD")
@@ -50,8 +51,16 @@ def category(stage, origin):
     return "FlowTTD"
 
 
+def _public_corruption(origin):
+    if not isinstance(origin, dict) or "corruption" not in origin:
+        return {}
+    return {k: origin[k] for k in ("corruption", "radius", "effective_radius", "corruption_count") if k in origin}
+
+
 def public_certificate(packet):
     """The operator retains the object and checker packet. Some class keys encode the object."""
+    if packet == {"error": "ineligible certificate"}:
+        return packet.copy()
     origin = packet.get("origin", {})
     group = category(packet["stage"], origin)
     public = {
@@ -68,11 +77,14 @@ def public_certificate(packet):
         )
         if k in packet
     }
+    if packet.get("fast_reward") is True:
+        public["checked_score"] = packet["independent"]["score"]
     public["origin"] = group
     public["flowttd_result"] = (
         packet["stage"] == "live" and packet["recipe"].rsplit("/", 1)[-1] == "learned"
     )
     if isinstance(origin, dict):
+        public.update(_public_corruption(origin))
         if origin.get("sampler") in ("categorical", "midpoint", "pcfm"):
             public["sampler"] = origin["sampler"]
         if origin.get("source") in ("pattern", "recalled", "imported"):
@@ -88,15 +100,25 @@ def read_certificate(root, index):
         raise ValueError("unknown certificate")
     with runtime._connect(root) as db:
         item = db.execute(
-            "SELECT packet FROM certificates ORDER BY id LIMIT 1 OFFSET ?", (index,)
+            "SELECT packet,objkey FROM certificates ORDER BY id LIMIT 1 OFFSET ?", (index,)
         ).fetchone()
         if not item:
             raise ValueError("unknown certificate")
         packet = json.loads(item[0])
-        contract = runtime._read(db)["contract"]
-    if packet.get("contract_sha256") != digest(contract) or packet.get(
-        "independent"
-    ) != {"valid": True, "key": packet["key"], "score": packet["score"]}:
+        state = runtime._read(db)
+        contract = state["contract"]
+        fast = contract["discovery_protocol"] == 6 and (
+            "exact_timing" in state or packet.get("fast_reward") is True
+            or ("exact" in state and exact.known(db, item[1]) is not None)
+        )
+        if fast:
+            agrees = exact.stored(db, packet, item[1], contract)
+            packet["fast_reward"] = True
+        else:
+            agrees = not packet.get("fast_reward") and packet.get("independent") == {
+                "valid": True, "key": packet["key"], "score": packet["score"]
+            }
+    if packet.get("contract_sha256") != digest(contract) or not agrees:
         raise ValueError(
             "stored independent certificate does not match the contract and verifier"
         )
@@ -106,20 +128,6 @@ def read_certificate(root, index):
         independently_checked=True,
         verified=True,
     )
-
-
-def _private_keys(data):
-    return {
-        r["key"]
-        for split in (
-            "holdout",
-            "probe_holdout",
-            "reference_pool",
-            "validation_pool",
-            "elite_reference",
-        )
-        for r in data.get(split, [])
-    }
 
 
 def public_rows(db, state):
@@ -202,6 +210,7 @@ def read_buffer(
                     reward=row["score"],
                     origin=group,
                     stage=row["stage"],
+                    **_public_corruption(row["origin"]),
                 )
 
         def order(row):
@@ -312,6 +321,9 @@ _EVENT_FIELDS = (
     "mmd",
     "mmd_margin",
     "decision",
+    "panel_id",
+    "verdict",
+    "capture_allocation",
     "guards_passed",
     "upper_tail_dominance",
     "complete",
@@ -355,6 +367,9 @@ def _event(packet):
     }
     result = packet.get("result", {})
     record["result"] = {k: result[k] for k in _EVENT_FIELDS if k in result}
+    record["result"].update(_public_corruption(result))
+    if packet.get("action") == "recipe":
+        record["result"].update(_public_corruption(result.get("launch_recipe")))
     return record
 
 
@@ -367,6 +382,17 @@ def read_history(root, stage, offset=0, limit=10):
     if stage == "yields":
         return _rows_page(runtime.read_yields(root)["streams"], offset, limit)
     with runtime._connect(root) as db:
+        if stage in ("capture_evidence", "capture_verdict"):
+            if "capture" not in runtime._read(db)["contract"]:
+                raise ValueError("unknown history stage")
+            if stage == "capture_evidence":
+                fragments = []
+                for record in ledger.capture_records(db):
+                    content = json.dumps(record, sort_keys=True, separators=(",", ":"))
+                    for start in range(0, len(content), 900):
+                        fragments.append(dict(attempt=record["attempt"], start=start,
+                                              content=content[start:start + 900]))
+                return _rows_page(fragments, offset, limit)
         if stage == "radius_sweep":
             result = runtime._read(db)["results"].get("screen", {})
             return _rows_page(
@@ -388,6 +414,7 @@ def read_history(root, stage, offset=0, limit=10):
                 | {
                     "codec",
                     "recipe",
+                    "capture_verdict",
                     "prior",
                     "move_trial",
                     "recover",

@@ -125,9 +125,10 @@ def fitted_rows(state):
 
 
 def launcher(state, sampler, settings, checkpoint):
-    if state["contract"].get("discovery_protocol") == 6:
-        from agenticdd.marvin.lifecycle import local_move_setting
+    from agenticdd.marvin.lifecycle import corruption_setting, local_move_setting
 
+    corruption_setting(state, sampler)
+    if state["contract"].get("discovery_protocol") == 6:
         local_move_setting(state, sampler)
     fit = _fit(state)
     return dict(
@@ -137,7 +138,7 @@ def launcher(state, sampler, settings, checkpoint):
         verifier=state["contract"]["verifier"],
         design=state["contract"]["design_type"],
         constraints=state["contract"]["constraints"],
-        selector="rank-visits-best-child-v4",
+        selector=state["contract"].get("parent_selection") or "rank-visits-best-child-v4",
         initial_visits=0,
         initial_best_child=None,
         sampler=sampler,

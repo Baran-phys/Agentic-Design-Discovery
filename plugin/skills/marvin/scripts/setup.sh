@@ -18,18 +18,31 @@ ARCHIVE="https://github.com/Baran-phys/Agentic-Design-Discovery/archive/$REF.zip
 SOURCE="${AGENTICDD_SOURCE:-}"
 
 check() {
-    [ -x "$VENV/bin/agenticdd-marvin" ] || return 1
-    "$VENV/bin/python" - <<'PY' || return 1
+    [ -x "$VENV/bin/python" ] || return 1
+    "$VENV/bin/python" -I - <<'PY' || return $?
 import importlib.metadata as m
-import agenticdd, agenticdd_heilbronn, torch, nevergrad
+import re
+import agenticdd
+
+version = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:\.post\d+)?(?:\+[\w.]+)?", agenticdd.__version__)
+if not version or tuple(map(int, version.groups())) < (1, 2, 0):
+    raise SystemExit(2)
+
+import agenticdd_heilbronn, torch, nevergrad
 assert any(e.name == "heilbronn-square" for e in m.entry_points().select(group="agenticdd.discovery_tasks"))
 print("engine", agenticdd.__version__, "| torch", torch.__version__, "| CPUs", __import__("os").cpu_count())
 PY
+    [ -x "$VENV/bin/agenticdd-marvin" ]
 }
 
-if [ "${1:-}" != "--update" ] && check 2>/dev/null; then
-    echo "AgenticDD engine ready: $VENV"
-    exit 0
+if [ "${1:-}" != "--update" ]; then
+    if check 2>/dev/null; then
+        echo "AgenticDD engine ready: $VENV"
+        exit 0
+    elif [ "$?" -eq 2 ]; then
+        echo "This plugin requires AgenticDD 1.2.0 or later. Ask before running setup.sh --update." >&2
+        exit 1
+    fi
 fi
 
 mkdir -p "$HOME_DIR"
@@ -75,6 +88,6 @@ fi
 if check; then
     echo "AgenticDD engine ready: $VENV"
 else
-    echo "The engine was installed but does not start. Show this output to the person who set up the tutorial." >&2
+    echo "The engine requires AgenticDD 1.2.0 or later and did not pass the check. Show this output to the person who set up the tutorial." >&2
     exit 1
 fi

@@ -256,13 +256,38 @@ def summary(root):
     display = campaign.get("reward_display") or _display(root)
     print(f"Campaign state: {campaign.get('phase')} (reason: {campaign.get('stop_reason')}); "
           f"clock {campaign.get('elapsed_seconds', 0):.0f} s; Marvin's turns: {session.get('n_steps')}")
-    print("\nBest verified reward of each stage, as the host recorded it:")
+    checked = campaign.get("exact")
+    numerical = str((display or {}).get("label", "")).endswith("(numerical)")
+    if checked:
+        from agenticdd.contract import score_value
+
+        def shown_score(score):
+            if display and display.get("divide_by"):
+                value = float(score_value(score)) / display["divide_by"]
+                return f"{score} ({value:.6g} {display['label']})"
+            return str(score)
+
+        top = checked.get("best")
+        numerical = campaign.get("fast_numerical", numerical)
+        label = "computed value" if numerical else "exact value"
+        print("\nIndependent checks. "
+              + (f"Best confirmed design among those checked has {label} {shown_score(top['exact'])} "
+                 f"(fast reward {shown_score(top['fast'])})" if top else "No design is confirmed yet")
+              + f". {checked['confirmed']} confirmed, {checked['refuted']} refuted"
+              + (f". Largest shortfall {checked['largest_shortfall']}" if checked.get("refuted") and "largest_shortfall" in checked else "")
+              + (". Further checks are owed" if checked.get("owed") else "") + ".")
+        print("\nBest fast reward of each stage, as the backend recorded it")
+    else:
+        print("\nBest verified reward of each stage, as the host recorded it:")
     best = campaign.get("best_by_stage", {})
     for stage in [k for k in STAGE_NAMES if k in best] + [k for k in best if k not in STAGE_NAMES]:
+        if checked:
+            print(f"  {STAGE_NAMES.get(stage, stage):<24} {shown_score(best[stage]['score'])}")
+            continue
         reward = int(best[stage]["score"])
         shown = f"   = {display['label']} {reward / display['divide_by']:.6g}" if display and display.get("divide_by") else ""
         print(f"  {STAGE_NAMES.get(stage, stage):<24} {reward}{shown}")
-    if display and str(display.get("label", "")).endswith("(numerical)"):
+    if numerical:
         print("  The reward of this problem is numerical: computed in floating point and rounded. "
               "These values are computed, not certified.")
     report = session.get("final_message") or ""

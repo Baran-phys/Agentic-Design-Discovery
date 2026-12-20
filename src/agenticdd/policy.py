@@ -451,17 +451,17 @@ class FlowPolicy:
             n = len(rows)
             raw = (task.encode(obj) for obj in rows)
             seeds = torch.randint(0, 2**63 - 1, (n,), generator=rng).tolist()
-            prior_rows = (task.prior(s) for s in seeds)
             time = sample_time(n, "cpu", generator=rng).to(self.device)
             if "categorical_sizes" in payload["architecture"]:
+                path = discrete_policy.get_path()
                 clean = discrete_policy.tokens(task, raw, self.device)
-                prior = discrete_policy.tokens(task, prior_rows, self.device)
-                state = discrete_policy.mix_tokens(clean, prior, time, rng)
+                prior = path.draw_source(task, seeds, self.device)
+                state = path.interpolate(clean, prior, time, rng)
                 logits = model(time, state)
                 loss = torch.nn.functional.cross_entropy(logits.transpose(1, 2), clean)
             else:
                 clean = _batch(raw, task, self.device, torch.float32)
-                prior = _batch(prior_rows, task, self.device, torch.float32)
+                prior = _batch((task.prior(s) for s in seeds), task, self.device, torch.float32)
                 if task.symmetry == "set":
                     clean = _matching(prior, clean)
                 path = conditional_path(clean, prior, time)
@@ -469,14 +469,17 @@ class FlowPolicy:
             total += float(loss)*n
         return total/len(objects)
 
-    def sample(self, task, checkpoint, parent, radius, seed, sampler, steps, constraints, *, zero=False):
+    def sample(self, task, checkpoint, parent, radius, seed, sampler, steps, constraints, *, zero=False,
+               corruption=None):
         return self.sample_many(
-            task, checkpoint, parent, radius, [seed], sampler, steps, constraints, zero=zero
+            task, checkpoint, parent, radius, [seed], sampler, steps, constraints, zero=zero,
+            **({"corruption": corruption} if corruption is not None else {})
         )[0]
 
     @torch.no_grad()
     def sample_many(
-        self, task, checkpoint, parent, radius, seeds, sampler, steps, constraints, *, zero=False
+        self, task, checkpoint, parent, radius, seeds, sampler, steps, constraints, *, zero=False,
+        corruption=None
     ):
         """Return one raw action per seed, preserving occurrence order and shared parent."""
         field, payload = self._read(task, checkpoint)
@@ -487,7 +490,10 @@ class FlowPolicy:
             if sampler != "categorical":
                 raise ValueError("A categorical checkpoint requires the categorical sampler")
             return discrete_policy.sample_many(task, field, parent, radius, list(seeds), steps, zero,
-                                               self.device, self._midpoint_batch)
+                                               self.device, self._midpoint_batch,
+                                               **({"corruption": corruption} if corruption is not None else {}))
+        if corruption is not None:
+            raise ValueError("corruption requires a categorical sampler")
         if sampler not in ("midpoint", "pcfm"):
             raise ValueError("Expected midpoint or pcfm")
         seeds = list(seeds)

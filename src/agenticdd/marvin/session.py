@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from agenticdd.marvin import prompt
-from agenticdd.core import runtime
+from agenticdd.core import exact, runtime
 
 
 def public_summary(value):
@@ -35,9 +35,13 @@ def public_summary(value):
             "frozen_recipe",
             "public_certificate_count",
             "report_figures",
+            "fast_numerical",
+            "final_check_capacity",
         )
         if k in value
     }
+    if "exact" in value:
+        summary["exact"] = exact.public_summary(value["exact"])
     summary["public_certificates"] = [
         public_certificate(c) for c in value["public_certificates"]
     ]
@@ -72,6 +76,9 @@ def public_summary(value):
         "resolution_pass",
         "probe_radius",
         "decision",
+        "panel_id",
+        "verdict",
+        "capture_allocation",
         "selected_radius",
         "mmd",
         "mmd_margin",
@@ -113,6 +120,14 @@ def public_summary(value):
     summary["results"] = {
         k: {f: v[f] for f in common if f in v} for k, v in value["results"].items()
     }
+    evidence = value["results"].get("capture", {}).get("evidence")
+    if evidence:
+        summary["results"]["capture"].update(
+            mode=evidence["mode"], margin=evidence["margin"],
+            reference_noise=evidence["reference_noise"],
+            net_win=evidence["arms"]["learned"]["net_win"],
+            counts=evidence["process"]["counts"], history_stage="capture_evidence",
+        )
     screen = value["results"].get("screen", {})
     sweep = screen.get("radius_sweep", {})
     for cell in sweep.get("cells", []):
@@ -175,6 +190,7 @@ def turn_open(path, manifest, events, append, status):
         "group_probe": "FlowTTD",
         "live": "FlowTTD",
         "escalate": "capture",
+        "capture_verdict": "capture",
     }.get(stage, stage)
     limits = state["floors"]["marvin_llm"]
     cap = (
@@ -234,8 +250,17 @@ def turn_open(path, manifest, events, append, status):
         text = prompt.section(prompt.STAGES.get(stage, "B1"), snapshot)
         appendix = None
         if stage == "report":
+            from agenticdd.core import deadline
             from agenticdd.marvin import figures
 
+            deadline.finalize(root)
+            if "exact_timing" in state:
+                status = runtime.inspect(root).get("exact")
+                if status:
+                    if state.get("fast_numerical"):
+                        text += "\nReport all numerical rewards as computed values."
+                    text += ("\n\nThe backend reports the highest checked value among confirmed designs. "
+                             "Stage scores are fast rewards. " + json.dumps(exact.public_summary(status)))
             info = figures.ensure(root)
             bins = figures.history(root, 0, 10)
             text += "\n\nHost figures and first measured bins: " + json.dumps(
@@ -247,6 +272,13 @@ def turn_open(path, manifest, events, append, status):
                 if prompt.tokens(report) <= 1500:
                     appendix += "\n\n" + report.rstrip()
                 text += "\n\n" + appendix
+            if info.get("capture_evidence"):
+                report = (root / info["capture_evidence"]).read_text(encoding="utf-8").rstrip()
+                appendix = "\n\n".join(filter(None, (appendix, report)))
+                text += (f"\n\nThe backend appends `{info['capture_evidence']}` to the final report. "
+                         'Use read_history(stage="capture_evidence") for all panels.')
+                if prompt.tokens(report) <= 1500:
+                    text += "\n\n" + report
         append(
             path, manifest, events, "user", content=text, opening_stage=stage,
             **({"host_report_appendix": appendix} if appendix else {}),

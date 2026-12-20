@@ -1,21 +1,24 @@
-# What this tree contains and what was left out
+# AgenticDD 1.2.0 release contents
 
-This tree is built by a script (`build_v1.sh`, kept in the private repository) from commit `5dbbc14f` of the private development repository. Nothing here was edited by hand except the files listed under "Written for this release".
+The public source tree contains 119 Python modules under `src/agenticdd` and 130 test modules. The engine and both plugin manifests use version 1.2.0. The contract format remains `"agenticdd": 1`. The independently packaged Heilbronn example remains at 1.0.5.
 
-## Contents
+| Area | Contents |
+|---|---|
+| Engine wheel | Python package, floor profiles, Marvin's instructions, capture supplement, reference sheet, tokenizer data, provider prompts and licence notices |
+| Source distribution | Engine sources, build metadata, README, licences and public tests |
+| Public repository | Also includes plugin files, examples, tutorial, reference fixtures, documentation and source checks used by the full suite |
+| Local research | Design notes, internal reports, rehearsal and storage utilities, their tests, campaign ledgers and experimental storage code stay outside the release |
 
-| Package | Modules | Lines | Role |
-|---|---|---|---|
-| `agenticdd` | 38 | 10638 | contract, problems, data stage, capture statistics, command line |
-| `agenticdd.core` | 17 | 6977 | the host runtime: ledger, stage actions, deadlines, flow field, post-training, floor profile, adviser |
-| `agenticdd.sampling` | 8 | 2191 | pilot, fit, radius sweep, sampling, capture and budgets of the staged pipeline |
-| `agenticdd.marvin` | 19 | 5711 | Marvin's tools, prompt and session; data stage; continuous designs; capture decision; figures; report; analysis sandbox |
-| `agenticdd.flow` | 4 | 472 | flow path, NFT objective, optimizer |
-| `agenticdd.models` | 2 | 176 | the set transformer |
-| `agenticdd.verification` | 5 | 396 | exact checkers for the built-in problems |
-| `agenticdd.llm` | 14 | 2279 | model providers and the durable session with Marvin |
+## Changes since 1.1.0
 
-Tests: 98 files from the development repository and seven new files.
+- Protocol 6 supports a categorical endpoint correction, a shared discrete path and an optional fixed number of corrupted sites.
+- Optional capture modes support a recorded decision or a sequential test. A separate contract choice enables parent selection based on ancestry.
+- Problems with declared fast rewards have an independent exact check and a final reserve within the clock.
+- Certificate creation and publication respect final public class ownership and private splits. Historical certificate indices remain stable. The occurrence format is unchanged. Fast rewards use a separate table for exact checks.
+
+## Original extraction
+
+The original distribution was extracted by `build_v1.sh` from private development commit `5dbbc14f`. The following notes describe that extraction and subsequent additions. Their counts refer to the extraction.
 
 ## Left out
 
@@ -29,7 +32,7 @@ Tests: 98 files from the development repository and seven new files.
 - 40 test files of kept code were left out because they read unpublished material or use an entry point that is not part of this release.
 - 10 single tests were removed from kept files for the same reasons.
 
-## Written for this release
+## Written for the original release
 
 - `src/agenticdd/__main__.py`: the command-line entry.
 - `src/agenticdd/llm/recovery.py`: only the atomic write that repairs a torn journal is carried over from the module of that name.
@@ -41,7 +44,7 @@ Tests: 98 files from the development repository and seven new files.
 
 ## Added after the extraction
 
-These parts were written in this tree and are not in the private repository.
+These parts were written in this tree.
 
 - `examples/heilbronn/`: the Heilbronn triangle problem as an installable example (task, independent checker, contract, brief), with `tests/test_heilbronn_example.py`.
 - `src/agenticdd/marvin/programs.py`: Marvin's programs as a data source in the data stage, with `tests/test_marvin_programs.py`. `marvin/data_stage.py`, `core/source.py` and `core/runtime.py` were changed for it.

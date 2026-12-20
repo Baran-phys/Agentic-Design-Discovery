@@ -15,7 +15,7 @@ from pathlib import Path
 from agenticdd.contract import digest, encoded, score_value
 from agenticdd.stages import verified
 from agenticdd.marvin import lifecycle
-from agenticdd.core import artifacts, ledger, source
+from agenticdd.core import artifacts, exact, ledger, source
 from agenticdd.core.source_codecs import bind_geometry, categorical_signature, encoding_reference
 from agenticdd.core.profile import floor_profile, validate_contract, verify_signature
 from agenticdd.core.floor_reporting import floor_report
@@ -90,7 +90,14 @@ def _connect(root, *, write=False, create=False):
                             (stage, hit[1], hit[0]),
                         )
                 db.commit()
-            yield db
+            with ExitStack() as readers:
+                if (not write and not create and db.execute(
+                    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('certificates','session')"
+                ).fetchone()[0] == 2 and db.execute(
+                    "SELECT 1 FROM session WHERE id=1 AND json_extract(state,'$.contract.discovery_protocol')=6"
+                ).fetchone()):
+                    readers.enter_context(ledger.certificate_reader(db, _read))
+                yield db
             if write:
                 db.commit()
         except BaseException:
@@ -168,6 +175,7 @@ def create(
         raise ValueError("GPU execution needs an explicit GPU allocation")
     task = artifacts.resolve(c, admission)
     task.validate(artifacts.repair_settings(task), c["constraints"])
+    timing = exact.timing(c) if exact.enabled(task, c["discovery_protocol"]) else None
     p = floor_profile(c["discovery_protocol"])
     floor_bytes = None
     if c["discovery_protocol"] == 6:
@@ -177,7 +185,10 @@ def create(
         if floors is not None:
             grouped = floor_profiles.overlay(grouped, *floor_profiles.resolve(floors))
             if mode == "rehearsal":
-                grouped["status"] += "; rehearsal: a failed gate is reported and does not stop the run; certification disabled"
+                if "capture" in c:
+                    grouped["status"] += ". Development rehearsal with contract capture. Certification disabled."
+                else:
+                    grouped["status"] += "; rehearsal: a failed gate is reported and does not stop the run; certification disabled"
         elif mode == "rehearsal":
             grouped = rehearsal.policy(grouped)
         if mode == "rehearsal" or floors is not None:
@@ -191,7 +202,7 @@ def create(
     if c["discovery_protocol"] == 6:
         from agenticdd.marvin import prompt
 
-        _, prompt_receipt = prompt.load(floors=floor_bytes)
+        _, prompt_receipt = prompt.load(floors=floor_bytes, capture=c.get("capture"))
     root = Path(root).resolve()
     root.mkdir(exist_ok=True, parents=True)
     s = dict(
@@ -231,6 +242,9 @@ def create(
         observed_floors={},
         post_opened=False,
     )
+    if timing is not None:
+        s["exact_timing"] = timing
+        s["fast_numerical"] = getattr(task, "numerical", False) is True
     if lifecycle.version(s):
         if brief is not None:
             s["brief_sha256"] = hashlib.sha256(brief.encode("utf-8")).hexdigest()
@@ -264,7 +278,7 @@ def create(
         db.execute("CREATE TABLE session(id INTEGER PRIMARY KEY,state BLOB NOT NULL)")
         ledger.initialize(db)
         if lifecycle.version(s):
-            prompt.freeze(root, s["prompt_receipt"], floors=floor_bytes)
+            prompt.freeze(root, s["prompt_receipt"], floors=floor_bytes, capture=c.get("capture"))
         db.execute(
             "CREATE TABLE certificates(id INTEGER PRIMARY KEY, objkey TEXT UNIQUE, packet BLOB NOT NULL)"
         )
@@ -314,17 +328,30 @@ def actions(s):
 
 def inspect(root):
     with _connect(root) as db:
+        db.execute("BEGIN")
         s = _read(db)
-        counts = db.execute(
-            "SELECT COUNT(*) FROM occurrences WHERE sealed=0"
-        ).fetchone()[0]
         wall, cpu, gpu = db.execute(
             "SELECT COALESCE(SUM(wall),0),COALESCE(SUM(cpu),0),COALESCE(SUM(gpu),0) FROM charges"
         ).fetchone()
-        certs = [
-            json.loads(r[0])
-            for r in db.execute("SELECT packet FROM certificates ORDER BY id")
-        ]
+        certs, blocked = ledger.certificate_overview(db, s)
+        excluded = ledger.historical_exclusions(db, s, blocked)
+        extra, params = ledger.public_filter(excluded)
+        counts = db.execute("SELECT COUNT(*) FROM occurrences WHERE sealed=0" + extra, params).fetchone()[0]
+        if lifecycle.version(s):
+            if s.get("report_figures"):
+                from agenticdd.marvin import figures
+
+                try:
+                    figures.check_receipt(s, excluded, blocked)
+                except (ledger.IneligibleCertificate, OSError):
+                    s.pop("report_figures", None)
+            if ("exact" in s and exact._exists(db) and
+                    (excluded or exact.needs_redaction(db, ledger.private_keys(s["results"].get("acquire", {}))))):
+                wanted = exact.REPORTED if s["phase"] in TERMINAL else 1
+                s["exact"] = exact.summary(db, wanted, excluded=excluded)
+            elif ((s.get("exact") or {}).get("best") or {}).get("key") in excluded:
+                s["exact"] = dict(s["exact"], best=None, owed=True)
+        best = ledger.best_by_stage(db, excluded if lifecycle.version(s) else None)
         elapsed = max(0, (s.get("ended") or time.time()) - s["started"])
         budget = s["contract"]["budget"]
         return dict(
@@ -355,8 +382,11 @@ def inspect(root):
             pending=s["pending"],
             stop_reason=s["stop_reason"],
             public_certificates=certs[:32],
-            public_certificate_count=len(certs),
-            best_by_stage=ledger.best_by_stage(db),
+            public_certificate_count=len(certs) - len(blocked),
+            best_by_stage=best,
+            **({"exact": s["exact"]} if "exact" in s else {}),
+            **({"fast_numerical": s["fast_numerical"]} if "fast_numerical" in s else {}),
+            **({"final_check_capacity": s["exact_timing"]["capacity"]} if "exact_timing" in s else {}),
             live_iterations=s["live_iterations"],
             capture_attempts=s["capture_attempts"],
             profile_digest=s["profile_digest"],
@@ -383,9 +413,12 @@ def inspect(root):
 
 def read_yields(root):
     with _connect(root) as db:
+        db.execute("BEGIN")
         s = _read(db)
+        blocked = ledger.certificate_overview(db, s)[1] if lifecycle.version(s) else ()
+        excluded = ledger.historical_exclusions(db, s, blocked)
         return dict(
-            streams=ledger.yields(db, s["reward_bounds"], s["profile"]["children"])
+            streams=ledger.yields(db, s["reward_bounds"], s["profile"]["children"], excluded=excluded)
         )
 
 
@@ -436,7 +469,8 @@ def _worker(action):
 def architecture_key(settings):
     model = settings.get("model")
     common = (model, settings.get("width"), settings.get("depth"))
-    return common if model == "ordered" else (*common, settings.get("heads"))
+    key = common if model == "ordered" else (*common, settings.get("heads"))
+    return (*key, settings["endpoint_skip"]) if "endpoint_skip" in settings else key
 
 
 def check_group_recipe(s, settings):
@@ -460,6 +494,8 @@ def _settings(s, task, action, overrides):
     if lifecycle.version(s):
         if action == "recipe":
             return lifecycle.settings(s, task, overrides)
+        if action == "capture_verdict":
+            return lifecycle.verdict_settings(s, overrides)
         if action in ("capture", "live", "group_probe", "move_trial", "trial"):
             if action == "capture":
                 lifecycle.require_capture(s)
@@ -473,6 +509,10 @@ def _settings(s, task, action, overrides):
                 )
             else:
                 lifecycle.local_move_setting(s, s["frozen_recipe"])
+                frozen = lifecycle.corruption_setting(s, s["frozen_recipe"], task)
+                measured = s["results"]["screen"]["sampler"]
+                if frozen != lifecycle.corruption_setting(s, measured, task):
+                    raise ValueError("corruption must match the measured and frozen recipe")
     if action == "codec":
         if (
             set(overrides) != {"name"}
@@ -526,7 +566,8 @@ def _settings(s, task, action, overrides):
                     for k in lifecycle.RECIPE
                 },
             }
-            if comparison != frozen or tested != frozen:
+            if (comparison != frozen or tested != frozen
+                    or probe.get("settings", {}).get("corruption") != frozen.get("corruption")):
                 raise ValueError(
                     "live requires the frozen launch recipe and a group probe at that recipe"
                 )
@@ -575,7 +616,13 @@ def _hydrate(db, s, action):
         return
     if action in FLOW or action == "move_trial":
         # All public representatives remain in the database; the model selects its own corpus.
-        s["eligible_rows"] = ledger.eligible(db)
+        lineage = lifecycle.version(s) and action == "live" and "parent_selection" in s["contract"]
+        s["eligible_rows"] = ledger.eligible(db, occurrences=lineage)
+        if lineage:
+            saved = s["results"].get("live", {}).get("_parent_state", {})
+            s["_representatives"] = ledger.representatives(
+                db, saved, s["eligible_rows"], set(s.get("refuted_keys", ()))
+            )
 
 
 def _research_recipe(s, task, action, overrides):
@@ -752,6 +799,8 @@ def _verify_proposal(task, raw, seed, state):
 def _observer(db, s, task, action, recipe_id, remaining, independent=None):
     seen = 0
     target = s["contract"]["target"]
+    private = None
+    conflicts = None
 
     def observe(
         raw,
@@ -763,7 +812,7 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
         sealed=False,
         preverified=None,
     ):
-        nonlocal seen
+        nonlocal seen, private, conflicts
         if remaining() <= 0:
             raise TimeoutError("physical budget exhausted")
         origin = origin or {}
@@ -775,6 +824,10 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
             }
         if action in FLOW or action == "move_trial":
             recipe = recipe_id + "/" + recipe
+        # A writer owns the action. New observations of these private keys
+        # stay sealed, so the set of old public conflicts cannot grow.
+        if conflicts is None:
+            conflicts = ledger.session_private_keys(db, public_owners_only=True) if lifecycle.version(s) else ()
         if stage == "move_trial" and origin.get("move_failure"):
             row = dict(
                 raw=raw,
@@ -796,7 +849,7 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
                 score=s["invalid_reward"],
                 witness={"reason": origin["move_failure"]},
             )
-            ledger.append(db, row, batch_start=(seen % 128 == 0))
+            ledger.append(db, row, batch_start=(seen % 128 == 0), conflicts=conflicts)
             seen += 1
             return row
         if preverified is not None:
@@ -855,7 +908,16 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
         if atomic:
             db.execute("SAVEPOINT target_certificate")
         try:
-            oid = ledger.append(db, row, batch_start=(seen % 128 == 0))
+            if lifecycle.version(s) and (private is None or target_candidate):
+                private = ledger.private_keys(s["results"].get("acquire", {}))
+            if private and row["key"] in private:
+                # A session-private observation stays private even in rehearsal.
+                row["sealed"] = True
+            oid = ledger.append(db, row, batch_start=(seen % 128 == 0), conflicts=conflicts)
+            # The provisional decision above only reserves the savepoint.
+            # append has now applied the first representative's seal.
+            if target_candidate and lifecycle.version(s):
+                target_candidate = not row["sealed"] and row["key"] not in private
             if radius_slot:
                 from agenticdd.sampling.radius import Store
 
@@ -866,6 +928,8 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
                 prior = db.execute(
                     "SELECT id FROM certificates WHERE objkey=?", (row["key"],)
                 ).fetchone()
+                if prior and lifecycle.version(s):
+                    ledger.check_certificate(db, row["key"], private)
                 if prior is None:
                     training = s["results"].get("acquire", {}).get("training", [])
                     imported_keys = {
@@ -896,50 +960,63 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
                             r["key"] == row["key"]
                             for r in json.loads(corpusfile.read_bytes())
                         )
-                    check = (
-                        independent(obj)
-                        if independent
-                        else artifacts.independent(
-                            s["contract"], s["admission"], task, obj
+                    fast = exact.enabled(task, s["contract"].get("discovery_protocol"))
+                    replay = independent or (
+                        lambda design: artifacts.independent(
+                            s["contract"], s["admission"], task, design
                         )
                     )
-                    if check != {k: row[k] for k in ("valid", "key", "score")}:
-                        raise ValueError("independent target replay disagrees")
-                    cert = dict(
-                        **(
-                            {
-                                "design_origin": row["design_origin"],
-                                "flowttd_result": stage == "live"
-                                and recipe.rsplit("/", 1)[-1] == "learned",
-                            }
-                            if lifecycle.version(s)
-                            else {}
-                        ),
-                        novelty=novelty,
-                        object=obj,
-                        score=row["score"],
-                        key=row["key"],
-                        witness=row["witness"],
-                        raw=raw,
-                        raw_object=initial,
-                        raw_valid=before["valid"],
-                        repair_seed=seed,
-                        repair_changed=changed,
-                        change=dict(before=initial, after=obj) if changed else None,
-                        repair_reason=row["repair_reason"],
-                        origin=origin,
-                        stage=stage,
-                        recipe=recipe,
-                        occurrence=oid,
-                        independent=check,
-                        codec=s["codec"],
-                        revision=s["revision"],
-                        contract_sha256=digest(s["contract"]),
-                    )
-                    db.execute(
-                        "INSERT INTO certificates(objkey,packet) VALUES(?,?)",
-                        (row["key"], encoded(cert)),
-                    )
+                    if not fast:
+                        check = replay(obj)
+                        if check != {k: row[k] for k in ("valid", "key", "score")}:
+                            raise ValueError("independent target replay disagrees")
+                    elif row["sealed"] or exact.known(db, row["key"]) == "refuted" or remaining() <= 0:
+                        check = None
+                    else:
+                        check, outcome, why, seconds = exact.evaluate(dict(row, object=obj), replay)
+                        exact.record(db, row, check, outcome, why, seconds, s["revision"] + 1)
+                        if outcome != "confirmed":
+                            s.setdefault("refuted_keys", []).append(row["key"])
+                            check = None
+                    if check is None:
+                        target_candidate = False
+                    else:
+                        cert = dict(
+                            **(
+                                {
+                                    "design_origin": row["design_origin"],
+                                    "flowttd_result": stage == "live"
+                                    and recipe.rsplit("/", 1)[-1] == "learned",
+                                }
+                                if lifecycle.version(s)
+                                else {}
+                            ),
+                            novelty=novelty,
+                            object=obj,
+                            score=row["score"],
+                            key=row["key"],
+                            witness=row["witness"],
+                            raw=raw,
+                            raw_object=initial,
+                            raw_valid=before["valid"],
+                            repair_seed=seed,
+                            repair_changed=changed,
+                            change=dict(before=initial, after=obj) if changed else None,
+                            repair_reason=row["repair_reason"],
+                            origin=origin,
+                            stage=stage,
+                            recipe=recipe,
+                            occurrence=oid,
+                            independent=check,
+                            **({"fast_reward": True} if fast else {}),
+                            codec=s["codec"],
+                            revision=s["revision"],
+                            contract_sha256=digest(s["contract"]),
+                        )
+                        db.execute(
+                            "INSERT INTO certificates(objkey,packet) VALUES(?,?)",
+                            (row["key"], encoded(cert)),
+                        )
         except BaseException:
             if atomic:
                 db.execute("ROLLBACK TO target_certificate")
@@ -949,6 +1026,8 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
                 db.execute("RELEASE target_certificate")
         if target_candidate and not row["sealed"] and s["mode"] == "discovery":
             raise PublicTarget(stage)
+        if stage == "live" and lifecycle.version(s) and "parent_selection" in s["contract"]:
+            row["_occurrence"] = oid
         return row
 
     return observe
@@ -1014,6 +1093,17 @@ def _bind_fit_strategy(s, task, settings):
 
 def _transition(s, action, settings, result, old_phase, *, task=None):
     if lifecycle.version(s):
+        if action in ("capture", "capture_verdict") and "capture" in s["contract"] and result.get("complete"):
+            if not lifecycle.current_panel(s):
+                raise ValueError("capture requires a complete current panel")
+            if action == "capture_verdict":
+                s["phase"] = lifecycle.VERDICTS[result["verdict"]]
+                if result["verdict"] == "launch":
+                    s.update(post_opened=True, frozen_recipe=deepcopy(s["launch_recipe"]))
+                return
+            if s["contract"]["capture"] == "evidence":
+                s["phase"] = "capture_verdict"
+                return
         if action == "recipe":
             if result.get("complete"):
                 lifecycle.commit_recipe(s, settings)
@@ -1055,8 +1145,8 @@ def _transition(s, action, settings, result, old_phase, *, task=None):
                 ):
                     s["phase"] = "capture"
                     return
-                scope = lifecycle.capture_scope(s)
-                if result["passed"] or lifecycle.rehearsal(s):
+                scope = lifecycle.escalation_scope(s)
+                if result["passed"] or (lifecycle.rehearsal(s) and "capture" not in s["contract"]):
                     if lifecycle.rehearsal(s) and not result["passed"]:
                         result["rehearsal_continuation"] = True
                     s.update(
@@ -1080,6 +1170,8 @@ def _transition(s, action, settings, result, old_phase, *, task=None):
         s["live_iterations"] += result.get("iterations", 0)
     if action == "group_probe":
         result["settings"] = settings
+        if "corruption" in result:
+            result["settings"] = dict(settings, corruption=result["corruption"])
     if action == "move_trial" and result.get("reason") != "physical_budget":
         return
     if not result.get("complete", True):
@@ -1267,6 +1359,38 @@ def charge_unsettled_time(db, pending, stage, reason, wall, cpu, gpu_count):
     return wall, cpu
 
 
+def _stream_arm(state, action, cfg, recipe, origin):
+    """Match the observation and its charge without altering the requested launch receipt."""
+    if not lifecycle.version(state) or not isinstance(origin, dict):
+        return recipe
+    if action == "screen" and origin.get("corruption") == "exact-count":
+        return f"count-{origin['corruption_count']}/{recipe}"
+    if action == "move_trial" and "corruption" in origin:
+        from agenticdd.flow.discrete import effective_recipe
+
+        sampler = effective_recipe(state["results"]["screen"]["sampler"])
+        label = digest([origin["checkpoint"], sampler, origin["effective_radius"],
+                        cfg["program"], cfg["hypothesis"]])[:16]
+        return f"{label}/{origin['arm']}"
+    return recipe
+
+
+def _stream_recipe(state, task, action, settings):
+    if settings.get("optimizer"):
+        return settings["optimizer"]
+    cfg = {k: v for k, v in settings.items() if k != "exception_reason"}
+    if lifecycle.version(state) and action in ("screen", "capture", "trial", "group_probe", "live", "move_trial"):
+        launch = cfg if action == "screen" else state.get("launch_recipe") or {}
+        if "corruption" in launch:
+            from agenticdd.flow.discrete import effective_recipe
+
+            cfg["corruption"] = launch["corruption"]
+            if cfg["corruption"] == "exact-count" and "radius" not in cfg:
+                cfg["radius"] = launch["radius"]
+            cfg = effective_recipe(cfg, len(task.categorical_sizes))
+    return digest(cfg)[:16]
+
+
 def advance(
     root,
     action,
@@ -1282,6 +1406,11 @@ def advance(
         if revision != s["revision"]:
             raise ValueError("stale campaign revision")
         task = _task(s)
+        if exact.enabled(task, s["contract"]["discovery_protocol"]) and "exact_timing" not in s:
+            s["exact_timing"] = exact.timing(s["contract"])
+            s["fast_numerical"] = getattr(task, "numerical", False) is True
+        if "exact_timing" in s:
+            s["refuted_keys"] = exact.refuted_keys(db)
         _hydrate(db, s, action)
         cfg, suggestion = _research_recipe(s, task, action, overrides)
         old_phase = s["phase"]
@@ -1318,8 +1447,11 @@ def advance(
         blocked_quote = quote is not None and not quote["can_purchase"]
         if action == "acquire":
             s["source_share"] = cfg["share"]
-        if action == "capture" and not blocked_quote:
+        opt_in = action == "capture" and "capture" in s["contract"]
+        if action == "capture" and not blocked_quote and (not opt_in or allowed > 0):
             s["capture_attempts"] += 1
+            if opt_in:
+                lifecycle.withdraw(s)
             if s["results"]["screen"].get("inactive"):
                 s["exceptions"].append(s["strategy"])
         s["pending"] = dict(
@@ -1333,17 +1465,21 @@ def advance(
                 "SELECT COALESCE(MAX(rowid),0) FROM charges"
             ).fetchone()[0],
         )
+        if opt_in and allowed > 0:
+            from agenticdd.marvin.capture_process import allocation
+
+            s["pending"]["capture_allocation"] = allocation(s["capture_attempts"])
         known_keys = s.pop("public_keys_before_acquire", None)
         hydrated = s.pop("eligible_rows", [])
+        representatives = s.pop("_representatives", None)
         _save(db, s)
         db.commit()
         if known_keys is not None:
             s["public_keys_before_acquire"] = set(known_keys)
         s["eligible_rows"] = hydrated
-        recipe = (
-            cfg.get("optimizer")
-            or digest({k: v for k, v in cfg.items() if k != "exception_reason"})[:16]
-        )
+        if representatives is not None:
+            s["_representatives"] = representatives
+        recipe = _stream_recipe(s, task, action, cfg)
         independent = None
         if s["mode"] == "qualification" and s["contract"]["discovery_protocol"] in (
             5,
@@ -1368,6 +1504,7 @@ def advance(
             preverified=None,
         ):
             nonlocal observed
+            recipe = _stream_arm(s, action, cfg, recipe, origin)
             stream_recipe = (
                 meter.default[1] + "/" + recipe
                 if action in FLOW or action == "move_trial"
@@ -1418,6 +1555,8 @@ def advance(
                 )
             elif action == "recipe":
                 result = {"complete": True, "launch_recipe": cfg}
+            elif action == "capture_verdict":
+                result = ledger.capture_verdict(db, cfg)
             elif action == "prior":
                 imported = []
                 for i, obj in enumerate(s["prior"]):
@@ -1548,11 +1687,28 @@ def advance(
                 )
             s.update(phase="interrupted", stop_reason=result["detail"])
             error = exc
+        if error is None and "exact_timing" in s:
+            if s["phase"] not in TERMINAL and result.get("complete"):
+                exact.sweep(
+                    db, lambda obj: artifacts.independent(s["contract"], s["admission"], task, obj),
+                    s["revision"] + 1, remaining=remaining, commit_each=invocation_id is not None,
+                )
+            s["refuted_keys"] = exact.refuted_keys(db)
+            affordable = exact.refresh(s, db)
+            if action == "pilot" and affordable and result.get("calibration_id") and "feasibility" in result:
+                quote = result["feasibility"] = source.feasibility_quote(s, task, result)
+                if quote["status"] == "estimated_insufficient":
+                    result.update(complete=False, reason="estimated_insufficient_budget")
+                    s.update(phase="budget_review", stop_reason=result["reason"])
+            s["exact"] = exact.summary(db, exact.REPORTED if s["phase"] in TERMINAL else 1)
         meter.tick(meter.last)
         w, cpu = meter.wall - meter_start, meter.cpu - meter_cpu
         s.pop("public_keys_before_acquire", None)
         s.pop("eligible_rows", None)
+        s.pop("_representatives", None)
         s["revision"] += 1
+        if "capture_allocation" in s["pending"]:
+            result["capture_allocation"] = s["pending"]["capture_allocation"]
         s["pending"] = None
         needs_report = lifecycle.version(s) and (
             action == "live" or s["phase"] in TERMINAL
@@ -1596,8 +1752,11 @@ def advance(
         if error is not None:
             raise error
     if needs_report and invocation_id is None:
+        from agenticdd.core import deadline
         from agenticdd.marvin.figures import ensure
 
+        if s["phase"] in TERMINAL:
+            deadline.finalize(root)
         ensure(root)
     return inspect(root)
 
@@ -1665,6 +1824,8 @@ def recover(root, revision):
             measured_elapsed_to_reconciliation=seconds,
             cpu_consumption="unknown",
         )
+        if "capture_allocation" in pending:
+            result["capture_allocation"] = pending["capture_allocation"]
         charge_unsettled_time(
             db,
             pending,
@@ -1694,7 +1855,7 @@ def verify(root, index):
     with _connect(root) as db:
         s = _read(db)
         item = db.execute(
-            "SELECT packet FROM certificates ORDER BY id LIMIT 1 OFFSET ?", (index,)
+            "SELECT packet,objkey FROM certificates ORDER BY id LIMIT 1 OFFSET ?", (index,)
         ).fetchone()
         if index < 0 or not item:
             raise ValueError("unknown certificate")
@@ -1721,6 +1882,13 @@ def verify(root, index):
             )
         )
         check = artifacts.independent(s["contract"], s["admission"], task, obj)
+        if exact.enabled(task, s["contract"]["discovery_protocol"]):
+            observed = _verification(task, obj, s)
+            if (cert.get("contract_sha256") != digest(s["contract"])
+                    or not exact.stored(db, cert, item[1], s["contract"]) or observed["valid"] is not True
+                    or observed["key"] != cert["key"] or observed["score"] != cert["score"]
+                    or exact.verdict(observed, check)[0] != "confirmed"):
+                raise ValueError("certificate disagrees with checked reward")
         changed = obj != initial
         expected_change = dict(before=initial, after=obj) if changed else None
         if (

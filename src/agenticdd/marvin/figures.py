@@ -9,7 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
-from agenticdd.contract import score_value
+from agenticdd.contract import digest, score_value
+from agenticdd.core import ledger
 
 NAMES = {
     "capture": ("heldout_elite", "capture"),
@@ -169,7 +170,7 @@ def _reference_sigma(rows, edges):
     return np.std(fractions, axis=0, ddof=1).tolist()
 
 
-def write(folder, data, *, target, best, policy=None, capture_bins=None, display=None):
+def write(folder, data, *, target, best, policy=None, capture_bins=None, display=None, best_label="Best certified"):
     import matplotlib
 
     matplotlib.use("Agg", force=True)
@@ -263,7 +264,7 @@ def write(folder, data, *, target, best, policy=None, capture_bins=None, display
             )
             marks = [
                 ("Target", None if target is None else float(score_value(target)) / scale, "#a34031"),
-                ("Best certified", None if best is None else float(score_value(best)) / scale, "#247651"),
+                (best_label, None if best is None else float(score_value(best)) / scale, "#247651"),
             ]
             _draw_top(top, names, scores, scale, counts, marks,
                       outside=("chance",) if name == "boosting" else ())
@@ -332,6 +333,14 @@ def _radius_sweep_report(db, state):
         f"| Checkpoint | Radius | Arm | {criterion} | Parent groups | Draws | Valid fraction | Parent-copy fraction |",
         "|---|---:|---|---:|---:|---:|---:|---:|",
     ]
+    if "corruption" in screen:
+        radii = {}
+        for cell in sweep["cells"]:
+            count = cell.get("corruption_count")
+            suffix = f" ({count} selected sites)" if count is not None else ""
+            radii[cell["radius"]] = f"{cell['effective_radius']}{suffix}"
+        mapping = ", ".join(f"{r} → {effective}" for r, effective in radii.items())
+        lines[4:4] = [f"Corruption `{screen['corruption']}`. Requested → effective radius for each launch is {mapping}.", ""]
     for cell in sweep["cells"]:
         for name, arm in cell["arms"].items():
             lines.append(
@@ -355,27 +364,72 @@ def _display(state):
     return None
 
 
+def _certificates(db, state):
+    # A report can run in a writer transaction without the protected reader view.
+    if state["contract"]["discovery_protocol"] != 6:
+        for packet, in db.execute("SELECT packet FROM certificates"):
+            yield packet
+        return
+    private = None
+    for key, in db.execute("SELECT objkey FROM certificates"):
+        if private is None:
+            private = ledger.private_keys(state["results"].get("acquire", {}))
+        ledger.check_certificate(db, key, private)
+        yield db.execute("SELECT packet FROM certificates WHERE objkey=?", (key,)).fetchone()[0]
+
+
+def check_receipt(state, excluded, blocked):
+    """Only reuse a filtered figure set for the same revision and exclusions."""
+    receipt = state["report_figures"]
+    if blocked or (excluded and state.get("figure_exclusions") != digest(
+            [receipt["revision"], sorted(excluded)])):
+        raise ledger.IneligibleCertificate()
+    _training_rows(state)
+
+
+def _publication_keys(db, state):
+    if state["contract"].get("discovery_protocol") != 6:
+        return set()
+    _, blocked = ledger.certificate_overview(db, state)
+    if blocked:
+        raise ledger.IneligibleCertificate()
+    return ledger.historical_exclusions(db, state)
+
+
+def _training_rows(state):
+    data = state["results"].get("acquire", {})
+    rows = data.get("training", [])
+    fit = state["results"].get("refit") or state["results"].get("fit", {})
+    if fit.get("corpus"):
+        from agenticdd.core import flow
+
+        rows = flow._corpus(state)
+    if state["contract"].get("discovery_protocol") == 6:
+        private = ledger.private_keys(data)
+        if any(row.get("key") in private for row in rows):
+            raise ledger.IneligibleCertificate()
+    return rows
+
+
 def generate(db, state):
     """Publish a complete immutable figure set before the ledger points to it."""
     data = state["results"].get("acquire", {})
     series = {
         "heldout_elite": data.get("elite_reference", []),
-        "training_elite": data.get("training", []),
+        "training_elite": _training_rows(state),
         "chance": [],
         "capture": [],
     }
-    fit = state["results"].get("refit") or state["results"].get("fit", {})
-    if fit.get("corpus"):
-        from agenticdd.core import flow
-
-        series["training_elite"] = flow._corpus(state)
     blocks = {}
     current = state.get("capture_attempts", 0)
+    excluded = ledger.historical_exclusions(db, state)
     # Live observations carry their global iteration; separate blocks by each invocation.
     for stage, packet in db.execute(
         "SELECT stage,row_json FROM occurrences WHERE stage IN ('pilot','capture','live') ORDER BY id"
     ):
         row = json.loads(packet)
+        if stage != "capture" and row.get("key") in excluded:
+            continue
         origin = row.get("origin", {})
         val = {
             "score": row["score"]
@@ -400,10 +454,26 @@ def generate(db, state):
             first=groups[0], middle=groups[(len(groups) - 1) // 2], last=groups[-1]
         )
     best = None
-    for (packet,) in db.execute("SELECT packet FROM certificates"):
-        score = json.loads(packet)["score"]
-        if best is None or score_value(score) > score_value(best):
-            best = score
+    display = _display(state)
+    labels = {}
+    if "exact" in state and state["contract"]["discovery_protocol"] == 6:
+        cached = state["exact"].get("best") or {}
+        key = cached.get("key")
+        if key is not None:
+            private = ledger.private_keys(data)
+            ledger.require_public_key(db, key, private)
+            if db.execute("SELECT 1 FROM certificates WHERE objkey=?", (key,)).fetchone():
+                ledger.check_certificate(db, key, private)
+        best = cached.get("exact")
+        unit = (display or {}).get("label")
+        numerical = state.get("fast_numerical", unit and unit.endswith("(numerical)"))
+        labels["best_label"] = "Best confirmed computed value" if numerical else "Best confirmed value"
+        display = dict(display or {}, label="Fast reward" + (f" in {unit}" if unit else ""))
+    else:
+        for packet in _certificates(db, state):
+            score = json.loads(packet)["score"]
+            if best is None or score_value(score) > score_value(best):
+                best = score
     root = Path(state["root"]) / "figures"
     root.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -415,10 +485,19 @@ def generate(db, state):
             best=best,
             policy=state["floors"]["report"],
             capture_bins=state["results"].get("capture", {}).get("bin_pulls"),
-            display=_display(state),
+            display=display, **labels,
         )
         final = root / f"revision-{state['revision']}"
         extras = {}
+        if "capture" in state["contract"]:
+            from agenticdd.core.ledger import capture_records
+            from agenticdd.marvin.reporting import capture_report
+
+            records = capture_records(db)
+            if records:
+                name = "capture-evidence.md"
+                (stage / name).write_text(capture_report(records) + "\n", encoding="utf-8")
+                extras["capture_evidence"] = str((final / name).relative_to(state["root"]))
         if state["profile"].get("plausibility_role") == "report_only":
             sweep = _radius_sweep_report(db, state)
             if sweep:
@@ -440,7 +519,11 @@ def history(root, offset, limit):
     from agenticdd.core import runtime
 
     with runtime._connect(root) as db:
-        location = runtime._read(db).get("report_figures", {}).get("directory")
+        db.execute("BEGIN")
+        state = runtime._read(db)
+        if state.get("report_figures") and state["contract"].get("discovery_protocol") == 6:
+            check_receipt(state, _publication_keys(db, state), ())
+        location = state.get("report_figures", {}).get("directory")
     rows = []
     if location:
         for name in NAMES:
@@ -472,10 +555,19 @@ def ensure(root):
 
     with runtime._writer(root), runtime._connect(root, write=True) as db:
         state = runtime._read(db)
+        excluded = _publication_keys(db, state)
         if state.get("report_figures", {}).get("revision") == state["revision"]:
+            if state["contract"].get("discovery_protocol") == 6:
+                check_receipt(state, excluded, ())
             return state["report_figures"]
+        if excluded and (Path(root) / "figures" / f"revision-{state['revision']}").exists():
+            # Never reuse an orphaned directory written before the public filter.
+            raise ledger.IneligibleCertificate()
         started, cpu = time.monotonic(), time.process_time()
         receipt = generate(db, state)
+        if excluded:
+            # The receipt is public. Keep this binding inside the session.
+            state["figure_exclusions"] = digest([state["revision"], sorted(excluded)])
         state["report_figures"] = receipt
         db.execute(
             "INSERT INTO charges VALUES(?,?,?,?,?)",

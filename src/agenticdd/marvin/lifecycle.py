@@ -38,8 +38,67 @@ def report_closes(state, text):
     )
 
 
+VERDICTS = {
+    "launch": "group_probe",
+    "refit": "refit",
+    "change_radius": "recipe",
+    "acquire": "acquire",
+    "change_encoding": "codec",
+    "change_network": "escalate",
+}
+
+
+def current_panel(state):
+    from agenticdd.core.flow import _fit
+    from agenticdd.sampling.sampling import launcher
+
+    receipt = state["results"].get("capture", {})
+    packet = receipt.get("evidence")
+    if not receipt.get("complete") or not packet or receipt.get("panel_id") != digest(packet):
+        return False
+    if (packet["mode"] != state["contract"]["capture"]
+            or packet["attempt"] != state["capture_attempts"]
+            or packet["scope"] != capture_scope(state)
+            or measured_recipe(state) != state.get("launch_recipe")
+            or packet["source_fit_checkpoint"] != _fit(state).get("checkpoint")):
+        return False
+    screen = state["results"]["screen"]
+    launch = launcher(state, screen["sampler"],
+                      {**state["profile"], "radius": packet["recipe"]["radius"]},
+                      screen["selected_checkpoint"])
+    return packet["launch_digest"] == receipt["launch_digest"] == digest(launch)
+
+
+def verdict_settings(state, settings):
+    if state["contract"].get("capture") != "evidence" or not current_panel(state):
+        raise ValueError("capture verdict requires a current evidence panel")
+    if set(settings) != {"panel_id", "verdict", "reason"}:
+        raise ValueError("capture verdict requires panel_id, verdict and reason")
+    if settings["panel_id"] != state["results"]["capture"]["panel_id"]:
+        raise ValueError("capture panel_id is stale")
+    if not isinstance(settings["verdict"], str) or settings["verdict"] not in VERDICTS:
+        raise ValueError("unknown capture verdict")
+    if settings["verdict"] == "change_encoding" and not (
+        set(state["codec_choices"]) - {state["codec"]}
+    ):
+        raise ValueError("change_encoding requires another registered encoding")
+    if not isinstance(settings["reason"], str) or not settings["reason"].strip():
+        raise ValueError("a capture verdict requires a nonempty reason")
+    return dict(settings)
+
+
 def admitted(state):
     capture = state["results"].get("capture", {})
+    if version(state) and "capture" in state["contract"]:
+        if not current_panel(state) or state.get("frozen_recipe") != state.get("launch_recipe"):
+            return False
+        if state["contract"]["capture"] == "gate":
+            return capture["evidence"]["process"]["decision"] == "pass"
+        verdict = state["results"].get("capture_verdict", {})
+        return (verdict.get("complete") is True and verdict.get("verdict") == "launch"
+                and verdict.get("panel_id") == capture["panel_id"]
+                and verdict.get("evidence") == capture["evidence"]
+                and bool(verdict.get("reason", "").strip()))
     return capture.get("passed") is True or (
         rehearsal(state) and capture.get("rehearsal_continuation") is True
     )
@@ -61,6 +120,19 @@ def local_move_setting(s, settings=None):
     return {"local_move": "none"}
 
 
+def corruption_setting(s, settings, task=None):
+    if "corruption" not in settings:
+        return {}
+    if not version(s) or s["profile"].get("version") != 6:
+        raise ValueError("corruption is a protocol 6 sampling setting")
+    from agenticdd.discrete_policy import alphabet_sizes
+    from agenticdd.flow.discrete import corruption_options
+
+    if settings.get("sampler") != "categorical" or (task is not None and not alphabet_sizes(task)):
+        raise ValueError("corruption requires a categorical task and sampler")
+    return corruption_options(settings)
+
+
 def measured_recipe(s):
     screen = s["results"].get("screen", {})
     sampler = screen.get("sampler", {})
@@ -73,6 +145,7 @@ def measured_recipe(s):
         "radius": radius,
         **{k: sampler[k] for k in RECIPE[1:]},
         **local_move_setting(s, sampler),
+        **corruption_setting(s, sampler),
     }
 
 
@@ -82,7 +155,7 @@ def settings(s, task, overrides):
     basis = measured_recipe(s) or s.get("launch_recipe")
     if not basis:
         raise ValueError("recipe requires a completed radius sweep")
-    if set(overrides) - set(RECIPE) - local_move_setting(s).keys():
+    if set(overrides) - set(RECIPE) - local_move_setting(s).keys() - {"corruption"}:
         raise ValueError("unknown launch recipe setting")
     cfg = {**basis, **overrides}
     p = s["floors"]["sampling"]
@@ -108,7 +181,7 @@ def settings(s, task, overrides):
 
 
 def withdraw(s, *, weights=False):
-    for k in ("capture", "group_probe", "trial", "move_trial"):
+    for k in ("capture", "capture_verdict", "group_probe", "trial", "move_trial"):
         s["results"].pop(k, None)
     if "resamples" in s.get("profile", {}):
         # A previous launch's weights remain in its event receipt. Do not serve
@@ -164,8 +237,24 @@ def require_capture(s):
     if screen.get("activity_fraction", 0) < s["floors"]["capture"]["activity_fraction"]:
         raise ValueError("capture.activity_fraction floor not met")
     scope = capture_scope(s)
-    if scope in s.get("blocked", []):
+    if scope in s.get("blocked", []) or escalation_scope(s) in s.get("blocked", []):
         raise ValueError("capture escalation requires a material change")
+    if "capture" in s["contract"]:
+        from agenticdd.marvin.capture_process import calibration
+
+        calibration(s)
+
+
+def escalation_scope(s):
+    recipe = s.get("launch_recipe") or {}
+    if "corruption" not in recipe:
+        return capture_scope(s)
+    from agenticdd.flow.discrete import effective_recipe
+
+    count = s["results"]["screen"].get("corruption_count")
+    if recipe["corruption"] == "exact-count" and count is None:
+        raise ValueError("the measured exact-count launch is missing its site count")
+    return capture_scope(dict(s, launch_recipe=effective_recipe(recipe, measured_count=count)))
 
 
 def capture_scope(s):
@@ -186,11 +275,15 @@ def budget(s, db, action, cfg, wall_left):
     reserve = max(policy["reserve_min_seconds"], policy["reserve_share"] * total)
     if action != "report":
         wall_left -= max(0, reserve - spent_in(db, ("report",)))
-    if not s.get("post_opened") and action not in ("capture", "report", "enumerate"):
+        if version(s) and "exact_timing" in s:
+            from agenticdd.core import exact
+
+            wall_left -= exact.reserve(total, exact.slowest(s, db))[0]
+    if not s.get("post_opened") and action not in ("capture", "capture_verdict", "report", "enumerate"):
         wall_left -= max(
             0, total * policy["capture_share"] - spent_in(db, ("capture",))
         )
-    if action in (
+    stages = (
         "analyze",
         "evaluate_design",
         "propose_design",
@@ -198,16 +291,9 @@ def budget(s, db, action, cfg, wall_left):
         "codec",
         "learnability",
         "recipe",
-    ):
-        stages = (
-            "analyze",
-            "evaluate_design",
-            "propose_design",
-            "prior",
-            "codec",
-            "learnability",
-            "recipe",
-        )
+        "capture_verdict",
+    )
+    if action in stages:
         wall_left = min(wall_left, total * policy["other_share"] - spent_in(db, stages))
     for share, actions in (
         ("fit_share", ("fit", "refit")),
@@ -247,6 +333,7 @@ def price(state, action, settings, available):
         "refit": "fit",
         "screen": "sampling",
         "capture": "capture",
+        "capture_verdict": "other",
         "report": "reserve",
     }.get(action, "flowttd")
     config = {
@@ -256,6 +343,14 @@ def price(state, action, settings, available):
         "other": "budget",
     }.get(category, category)
     floors = {k: v for k, v in p.get(config, {}).items() if k != "_about"}
+    if action == "capture" and "capture" in state["contract"]:
+        from agenticdd.marvin.capture_process import allocation
+
+        floors = {k: floors[k] for k in ("panel_draws", "reference_runs_min",
+                  "activity_fraction", "packing_rms", "escalation_after_failed_panels") if k in floors}
+        floors.update(mode=state["contract"]["capture"], margin=state["contract"]["capture_margin"],
+                      parent_sampling="uniform_with_replacement",
+                      **allocation(state.get("capture_attempts", 0) + 1))
     pilot = state["results"].get("pilot", {})
     estimate = None
     if (
@@ -290,6 +385,8 @@ def price(state, action, settings, available):
                     * settings.get("iterations", 1)
                 )
             estimate = slots * (unit + sample)
+            if action == "capture" and "capture" in state["contract"]:
+                estimate = slots * (3 * unit + 2 * sample)
     return dict(
         budget={
             "bucket": category,

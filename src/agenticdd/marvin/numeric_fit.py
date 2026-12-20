@@ -29,10 +29,12 @@ class Passes:
 def fit_loss(task, model, selected, rng, device):
     n = len(selected)
     seeds = torch.randint(0, 2**63 - 1, (n,), generator=rng).tolist()
-    noise = targets(task, (task.prior(s) for s in seeds), device)
+    discrete = discrete_policy.get_path() if discrete_policy.alphabet_sizes(task) else None
+    noise = (discrete.draw_source(task, seeds, device) if discrete is not None
+             else targets(task, (task.prior(s) for s in seeds), device))
     t = sample_time(n, "cpu", generator=rng).to(device)
-    if discrete_policy.alphabet_sizes(task):
-        mixed = discrete_policy.mix_tokens(selected, noise, t, rng)
+    if discrete is not None:
+        mixed = discrete.interpolate(selected, noise, t, rng)
         return F.cross_entropy(model(t, mixed).transpose(1, 2), selected)
     if task.symmetry == "set":
         selected = _matching(noise, selected)

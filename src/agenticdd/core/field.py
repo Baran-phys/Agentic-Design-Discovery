@@ -50,6 +50,7 @@ class SequenceField(nn.Module):
     def __init__(self, arch):
         super().__init__()
         self.sizes = arch.get("categorical_sizes")
+        self.endpoint_skip = arch.get("endpoint_skip")
         count = len(self.sizes) if self.sizes else arch["shape"][1]
         channels = max(self.sizes) if self.sizes else arch["shape"][0]
         width = arch["width"]
@@ -90,6 +91,12 @@ class SequenceField(nn.Module):
         for layer in self.blocks:
             features = layer(features)
         out = self.output(features)
+        if self.endpoint_skip == "source-posterior-v1":
+            # Only the shown symbol has the extra likelihood of surviving the corruption.
+            noise_time = t.float().clamp(1e-12, 1)[:, None]
+            mass = noise_time / self.allowed.sum(dim=1)
+            correction = (1 - noise_time + mass).log() - mass.log()
+            out = out + data * correction[:, :, None]
         return (
             out.masked_fill(~self.allowed, -torch.inf)
             if self.sizes
@@ -97,7 +104,27 @@ class SequenceField(nn.Module):
         )
 
 
+def validate_endpoint_skip(settings, *, task=None):
+    """Check fit settings with the task, or the stored architecture during loading."""
+    if settings["endpoint_skip"] != "source-posterior-v1":
+        raise ValueError('endpoint_skip must be "source-posterior-v1" when supplied')
+    if settings.get("backend") != "transformer":
+        raise ValueError("endpoint_skip requires the transformer backend")
+    if task is None:
+        if not settings.get("sequence_heads"):
+            raise ValueError("endpoint_skip requires a stored sequence transformer")
+        sizes = settings.get("categorical_sizes")
+    else:
+        sizes = discrete_policy.alphabet_sizes(task)
+    if not sizes:
+        raise ValueError("endpoint_skip requires a categorical task")
+    if task is not None and getattr(task, "categorical_source", None) != "independent-uniform":
+        raise ValueError('endpoint_skip requires categorical_source = "independent-uniform"')
+
+
 def make_field(arch, device, seed=0):
+    if "endpoint_skip" in arch:
+        validate_endpoint_skip(arch)
     if arch.get("sequence_heads"):
         with torch.random.fork_rng(devices=[]):
             torch.random.default_generator.manual_seed(seed)
@@ -106,6 +133,12 @@ def make_field(arch, device, seed=0):
 
 
 class Policy(FlowPolicy):
+    def _read(self, task, checkpoint):
+        model, payload = super()._read(task, checkpoint)
+        if "endpoint_skip" in payload["architecture"]:
+            validate_endpoint_skip(payload["architecture"], task=task)
+        return model, payload
+
     def _load_checkpoint(self, checkpoint):
         payload = torch.load(
             io.BytesIO(base64.b64decode(checkpoint, validate=True)),
@@ -135,6 +168,9 @@ def architecture(task, settings):
         )
     if settings["model"] == "sequence_attention":
         arch["sequence_heads"] = settings["heads"]
+    if "endpoint_skip" in settings:
+        validate_endpoint_skip(settings, task=task)
+        arch["endpoint_skip"] = settings["endpoint_skip"]
     return arch
 
 
@@ -179,6 +215,8 @@ def loss(task, model, data, batch, rng, device):
 
 
 def train(state, task, settings, rows, held, previous, remaining, seed):
+    if "endpoint_skip" in settings and state["contract"].get("discovery_protocol") != 6:
+        raise ValueError("endpoint_skip requires protocol 6")
     device = torch.device(state["device"])
     arch = architecture(task, settings)
     policy = Policy(device)

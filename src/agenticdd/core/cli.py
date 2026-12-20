@@ -218,6 +218,8 @@ def _deterministic(root, until=None):
         if not choices or (until is not None and until(summary)):
             return summary
         action = choices[0]
+        if action == "capture_verdict":
+            return summary
         if summary["phase"] == "escalate":
             action = "fit"
         cfg = {}
@@ -271,6 +273,7 @@ def _deterministic(root, until=None):
                 stop_reason = "unchanged_" + action
             elif (
                 action == "capture"
+                and settled["phase"] != "capture_verdict"
                 and settled["results"].get("capture", {}).get("decision")
                 == "inconclusive"
             ):
@@ -291,6 +294,7 @@ def _deterministic(root, until=None):
                     phase="budget_review", stop_reason=stop_reason, ended=time.time()
                 )
                 tools.record(db, state, "driver_stop", dict(reason=stop_reason))
+            deadline.finalize(root)
             figures.ensure(root)
             return runtime.inspect(root)
 
@@ -307,6 +311,7 @@ def _close_by_report(root):
             return
         state.update(phase="qualified", stop_reason="marvin_report", ended=time.time())
         tools.record(db, state, "marvin_report", dict(reason="marvin_report", live_iterations=state["live_iterations"]))
+    deadline.finalize(root)
     figures.ensure(root)
 
 

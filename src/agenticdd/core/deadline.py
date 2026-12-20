@@ -14,7 +14,7 @@ import time
 import uuid
 
 from agenticdd.contract import encoded
-from agenticdd.core import runtime
+from agenticdd.core import artifacts, exact, runtime
 
 
 def allowance(root, action, settings, revision):
@@ -47,15 +47,14 @@ def worker(packet, notify_fd):
     os.set_inheritable(notify_fd, False)
     args = json.loads(packet.read_bytes())
     try:
-        runtime.advance(
-            Path(args["root"]),
-            args["action"],
-            args["settings"],
-            args["revision"],
-            invocation_id=args["invocation"],
-            supervisor_started=args["started"],
-            hard_deadline=args["deadline"],
-        )
+        if args.get("final"):
+            final_pass(args)
+        else:
+            runtime.advance(
+                Path(args["root"]), args["action"], args["settings"], args["revision"],
+                invocation_id=args["invocation"], supervisor_started=args["started"],
+                hard_deadline=args["deadline"],
+            )
         result = {"ok": True}
     except Exception as exc:
         result = {"ok": False, "error": type(exc).__name__, "detail": str(exc)}
@@ -116,6 +115,57 @@ def _supervise(packet, until, *, worker_module=None):
     return expired, usage.ru_utime + usage.ru_stime
 
 
+def final_pass(args):
+    """The supervisor holds the campaign writer lock throughout this worker."""
+    with runtime._connect(args["root"], write=True) as db:
+        state = runtime._read(db)
+        task = runtime._task(state)
+        exact.sweep(
+            db, lambda obj: artifacts.independent(state["contract"], state["admission"], task, obj),
+            state["revision"], wanted=exact.REPORTED, limit=args["limit"],
+            remaining=lambda: args["deadline"] - time.monotonic(), commit_each=True,
+            final_wall=state["contract"]["budget"]["wall_seconds"],
+        )
+
+
+def finalize(root):
+    """Settle once under the original campaign clock, even after a hard action timeout."""
+    with runtime._writer(root), runtime._connect(root, write=True) as db:
+        state = runtime._read(db)
+        if (state["contract"]["discovery_protocol"] != 6 or "exact_timing" not in state
+                or state["phase"] not in runtime.TERMINAL or state["phase"] == "interrupted"
+                or state.get("exact_final") == "settled"):
+            return
+        started = time.monotonic()
+        until = started + (state["started"] + state["contract"]["budget"]["wall_seconds"] - time.time())
+        status = exact.summary(db, exact.REPORTED)
+        count = exact.reserve(state["contract"]["budget"]["wall_seconds"], exact.slowest(state, db))[1]
+        limit = exact.CHECKS_AT_REPORT if count is None else count
+        if status["owed"] and limit and time.monotonic() < until and not state.get("exact_final"):
+            state.update(exact_final="started", exact=status)
+            runtime._save(db, state)
+            db.commit()
+            cpu = 0.0
+            try:
+                with tempfile.TemporaryDirectory() as work:
+                    packet = Path(work) / "final.json"
+                    packet.write_bytes(encoded(dict(root=str(root), final=True, deadline=until, limit=limit)))
+                    expired, cpu = _supervise(packet, until)
+                    if not expired and packet.with_suffix(".result").exists():
+                        reply = json.loads(packet.with_suffix(".result").read_bytes())
+                        if not reply["ok"]:
+                            state["exact_error"] = reply["detail"]
+            except (OSError, RuntimeError) as exc:
+                # A worker lost before settlement leaves its unfinished design unchecked.
+                state["exact_error"] = str(exc)
+            db.execute("INSERT INTO charges VALUES(?,?,?,?,?)",
+                       ("report", "exact", time.monotonic() - started, cpu, 0))
+        exact.refresh(state, db)
+        state.update(exact=exact.summary(db, exact.REPORTED), refuted_keys=exact.refuted_keys(db),
+                     exact_final="settled", ended=time.time())
+        runtime._save(db, state)
+
+
 def _settle(root, args, wall, cpu, limit):
     # A different process may have advanced during setup. Never wait beyond
     # the deadline for it or reconcile its reservation under this identity.
@@ -151,6 +201,8 @@ def _settle(root, args, wall, cpu, limit):
                 cpu_measurement="worker_and_reaped_children",
                 invocation_id=args["invocation"],
             )
+            if pending and "capture_allocation" in pending:
+                result["capture_allocation"] = pending["capture_allocation"]
             s.update(
                 phase="budget_review",
                 stop_reason=result["reason"],
@@ -219,6 +271,8 @@ def advance(root, action, settings, revision):
         ):
             from agenticdd.marvin.figures import ensure
 
+            if summary["phase"] in runtime.TERMINAL:
+                finalize(root)
             ensure(root)
             return runtime.inspect(root)
         return summary

@@ -10,3 +10,18 @@ runs/
 *.agent/
 .DS_Store
 _to_delete/
+
+# Local research notes, measurements and their tests
+/docs/superpowers/
+/scripts/ledger_archive.py
+/scripts/lineage_analysis.py
+/scripts/lineage_rehearsal.py
+/scripts/lineage_replay.py
+/scripts/rehearsal_storage.py
+/scripts/storage_budget.py
+/tests/test_ledger_archive.py
+/tests/test_lineage_analysis.py
+/tests/test_lineage_rehearsal.py
+/tests/test_lineage_replay.py
+/tests/test_rehearsal_storage.py
+/tests/test_storage_budget.py

@@ -71,11 +71,13 @@ class HeldOutPaths:
             clean = field.targets(
                 task, (task.encode(r["object"]) for r in rows), device
             )
-            prior = field.targets(task, (task.prior(s) for s in seeds), device)
             if self.categorical:
-                data = discrete_policy.mix_tokens(clean, prior, times, rng)
+                path = discrete_policy.get_path()
+                prior = path.draw_source(task, seeds, device)
+                data = path.interpolate(clean, prior, times, rng)
                 target = clean
             else:
+                prior = field.targets(task, (task.prior(s) for s in seeds), device)
                 if task.symmetry == "set":
                     clean = _matching(prior, clean)
                 path = conditional_path(clean, prior, times)

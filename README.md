@@ -7,14 +7,28 @@ AgenticDD searches for mathematical designs (point sets, packings, matrices, cod
 ## The pipeline
 
 0. You supply a **contract**: the design type, an exact verifier, the reward, the constraints, a target and a budget.
-1. **Marvin** orchestrates and decides. The host executes, keeps the ledger and enforces the floors.
+1. **Marvin** orchestrates and decides. The backend executes, keeps the ledger and enforces the floors.
 2. Prior data are optional.
 3. **Nevergrad and Marvin's own programs** produce the data. Runs are split into training, held-out and sealed reference sets.
 4. A flow model is fitted to the elite designs (continuous or discrete conditional flow matching). Marvin chooses its settings, with **SMAC3** as adviser.
 5. The sampler is checked (integration steps) and a radius sweep compares the learned field with two controls: the field switched off, and an undirected edit of the same size.
-6. **Capture**: flow samples must reproduce the reward distribution of the sealed reference, without copying training designs.
+6. **Capture** compares flow samples with the sealed reference and checks for copies. The default rule requires the distribution check to pass.
 7. Only then **FlowTTD**: the model proposes children of good parents, the verifier scores them, and the model is post-trained on the outcome.
 8. A certified design, or a re-plan; and Marvin's report with the two histograms.
+
+## Changes in AgenticDD 1.2.0
+
+The contract format stays at `"agenticdd": 1`. The following choices apply to protocol 6. Omit them to keep the existing search and capture rules.
+
+- On a native categorical transformer with an independent uniform source, Marvin can set `"endpoint_skip": "source-posterior-v1"` at fit. This raises the logit of the symbol shown at low noise. Refits keep the same setting.
+- A contract can set `"capture": "evidence"` to require Marvin's recorded launch decision or `"capture": "gate"` to require the sequential test to pass. Both modes require `capture_margin`. The backend keeps the reference private and reports validity and copies.
+- A contract can set `"parent_selection": "lineage-puct-v1"` to count visits along a design's ancestry and retain them across live calls. The default selector restarts its counts each call.
+
+For discrete tasks under protocol 6, you can ask Marvin to set `"corruption": "exact-count"` on `screen` and keep it in `recipe`. The default, `"bernoulli"`, selects each site independently with probability equal to the radius. With `"exact-count"`, a radius of 0.02 on 16 sites selects one site uniformly, so the sampler and FlowTTD use an effective radius of 1/16. The source can redraw the original symbol. Changing the law requires a fresh screen and capture.
+
+Problems declaring a fast reward use it during search. The backend checks leading designs independently and reserves time for a final pass. An unchecked fast reward is provisional. The report distinguishes confirmed values from outstanding checks.
+
+Only public classes can earn a certificate. A later draw of a private class cannot end discovery. An ineligible historical certificate is withheld at its original index. The ledger keeps its existing occurrence format. Large campaigns can still require several gigabytes of disk space.
 
 ## The quickest way: the plugin
 
@@ -42,7 +56,7 @@ Then write, for example:
 
 What happens:
 
-1. **Engine.** AgenticDD is an ordinary Python package: `pip install agenticdd`. On first use the agent looks for it in your Python environment and asks before installing it. With PyTorch already present the download is about 100 MB; otherwise about 300 MB (about 1.2 GB on disk, most of it PyTorch).
+1. **Engine.** The 1.2.0 plugin requires AgenticDD 1.2.0 or later. Approve an upgrade before using an older installation with this plugin. On first use the agent looks for it in your Python environment and asks before installing it. With PyTorch already present the download is about 100 MB; otherwise about 300 MB (about 1.2 GB on disk, most of it PyTorch).
 2. **Contract.** The agent studies your problem, asks what it needs, and shows you the contract in plain words: design, reward, target, time and CPUs. It proposes a clock of two hours and asks how long you want to give: the clock is the time Marvin has for the search. One pass through the pipeline takes 15 to 30 minutes for Heilbronn with 13 points in the measured campaigns; after that Marvin keeps improving the result until the clock ends. The host's pilot times your problem on your machine and says when the clock must be longer. No clock runs yet. The campaign starts only after your yes.
 3. **Campaign.** The model you started the chat with plays Marvin through the host's channel. The campaign is open-ended: after one pass through the pipeline Marvin keeps improving the result until the clock you agreed on ends, until it judges that nothing more can be gained, or until you tell it to stop. The pipeline, the floors and the gates are those described below. Questions of Marvin's reach you in the chat.
 4. **End.** You get Marvin's final report, the best value of each stage and two figures. Campaigns are kept in `~/AgenticDD/`.
@@ -54,7 +68,7 @@ The agent can read your files, and the campaign folder holds the sealed referenc
 ## Install by hand
 
 ```bash
-pip install agenticdd      # into an environment of your choice; Python 3.10 or newer
+pip install 'agenticdd>=1.2.0'  # in your chosen Python 3.10+ environment
 agenticdd doctor           # checks the installation and prints the paths of its commands
 ```
 
@@ -103,7 +117,7 @@ agenticdd create runs/h13 ... --model MODEL_NAME --provider openai-compatible
 agenticdd run runs/h13 --base-url http://localhost:8000/v1 --context-window 32768
 ```
 
-The clock is real time and also runs while the model thinks. On 2 CPUs a model-driven campaign at the tutorial floors took 26 minutes and two campaigns with a 30-minute clock ran out of time: with fewer than 4 CPUs set `wall_seconds` to 3600 or more. A campaign that runs out of time ends (state `budget_review`) and cannot be continued. The same holds when one stage runs out of its share of the clock. Keep the campaign folder on a local disk: the host records every verified design on disk at once, and on a network or parallel file system the data stage is several times slower. More CPUs or a GPU do not shorten the data stage. With `--rehearsal --floors tutorial` in place of `--tutorial`, a failed gate is recorded and the campaign goes on. A rehearsal ends when the minimum of FlowTTD is done; with `--open-ended` it stays open after that, and Marvin goes on (more FlowTTD, other settings, back to the data stage) until it ends the campaign with its report or the clock runs out.
+The clock is real time and also runs while the model thinks. On 2 CPUs a model-driven campaign at the tutorial floors took 26 minutes and two campaigns with a 30-minute clock ran out of time: with fewer than 4 CPUs set `wall_seconds` to 3600 or more. A campaign that runs out of time ends (state `budget_review`) and cannot be continued. The same holds when one stage runs out of its share of the clock. Keep the campaign folder on a local disk: the host records every verified design on disk at once, and on a network or parallel file system the data stage is several times slower. More CPUs or a GPU do not shorten the data stage. With `--rehearsal --floors tutorial` in place of `--tutorial`, a failed default capture check is recorded and the campaign goes on. Explicit capture modes still require a launch verdict or a passing test. A rehearsal ends when the minimum of FlowTTD is done; with `--open-ended` it stays open after that, and Marvin goes on (more FlowTTD, other settings, back to the data stage) until it ends the campaign with its report or the clock runs out.
 
 ### Claude Code or Codex as Marvin
 
@@ -143,7 +157,7 @@ A problem is one Python file with a `Task` class and an independent checker, plu
 | `prior`, `nevergrad_space` | a random design and the search space of the optimizer |
 | `encode`, `decode` | between a design and the array the flow model works with |
 | `verify` | the exact verdict: valid or not, the reward as an integer, and a key that is equal for designs you count as the same |
-| `replay` | the same verdict by different code; a result is certified only if both agree |
+| `replay` | an independent check of validity, class key and score. For a declared fast reward the checked score may exceed the fast score. Otherwise the scores must agree. |
 | `constraints`, `admissible` | hard constraints, if any |
 | `sampler_constraints`, `check_sampler_constraints` | optional: named constraints by which Marvin may steer the Euler PCFM sampler, with values it chooses. They do not change what is valid |
 | `features` | a few summary numbers of a design |
@@ -158,11 +172,13 @@ A floor is a minimum the host enforces: so many training designs, so many fit pa
 
 - `--tutorial` uses `src/agenticdd/marvin/floors.tutorial.json`. Every value there has a note. Every histogram still rests on at least 512 samples.
 - `--floors FILE` uses your own file of the same shape. Only the values you name change; a name that is not a registered floor is refused.
-- `--rehearsal` runs every stage in under a minute with tiny floors and never stops at a failed gate. It tests the plumbing, not the science.
+- `--rehearsal` uses tiny floors by default and can continue after a failed default capture check. Explicit capture modes still apply. A rehearsal cannot certify a design.
 
 Other floors than the registered ones are for development campaigns only, and the report states which set was used.
 
 ## Tests
+
+Run the full suite from the source checkout. The offline package tests use the project's build tools, `setuptools` and `wheel`, in the test environment.
 
 ```bash
 python -m pytest tests -q

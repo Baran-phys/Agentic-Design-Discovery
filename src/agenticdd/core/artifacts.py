@@ -9,7 +9,24 @@ from pathlib import Path
 from agenticdd import admission, problems
 from agenticdd.contract import digest, encoded
 from agenticdd.policy_tasks import _CategoricalSigns
+from agenticdd.core import exact
 from agenticdd.core.profile import approval, verify_signature
+
+
+def qualified(checked, actual, *, fast):
+    expected = [
+        {k: row[k] for k in ("valid", "key", "score")} if row["valid"] else {"valid": False}
+        for row in checked
+    ]
+    if not fast:
+        return actual == expected and [r["valid"] for r in actual] == [True, False, True] and actual[0] == actual[2]
+    return (
+        isinstance(actual, list) and len(actual) == 3
+        and checked[0]["valid"] is True and checked[1]["valid"] is False and checked[2]["valid"] is True
+        and actual[1] == {"valid": False} and actual[1]["valid"] is False
+        and expected[0] == expected[2] and actual[0] == actual[2]
+        and all(exact.verdict(checked[i], actual[i])[0] == "confirmed" for i in (0, 2))
+    )
 
 
 def admission_command(args, c):
@@ -37,19 +54,10 @@ def admission_command(args, c):
     task = resolve(c, record)
     examples = task.qualification_examples
     objs = [examples[k] for k in ("valid", "invalid", "equivalent")]
-    actual = admission.independent_replay(c["design_type"], site, objs)
+    fast = exact.enabled(task, c["discovery_protocol"])
+    actual = admission.independent_replay(c["design_type"], site, objs, timeout=None if fast else 60)
     checked = [task.verify(obj) for obj in objs]
-    expected = [
-        {k: row[k] for k in ("valid", "key", "score")}
-        if row["valid"]
-        else {"valid": False}
-        for row in checked
-    ]
-    if (
-        actual != expected
-        or [r["valid"] for r in actual] != [True, False, True]
-        or actual[0] != actual[2]
-    ):
+    if not qualified(checked, actual, fast=fast):
         raise ValueError("independent qualification failed")
     output = directory / (digest(payload) + f".v{record['protocol']}.json")
     with tempfile.NamedTemporaryFile(dir=directory, delete=False) as packet:
@@ -118,8 +126,10 @@ def qualification_checker(resources, contract, record, task):
 
 def independent(c, record, task, obj):
     if record:
+        # An exact check that is run only on a few designs may be slow: no time limit for it.
         return admission.independent_replay(
-            c["design_type"], record["installation"], [obj]
+            c["design_type"], record["installation"], [obj],
+            timeout=None if exact.enabled(task, c.get("discovery_protocol")) else 60,
         )[0]
     from importlib.metadata import entry_points
 

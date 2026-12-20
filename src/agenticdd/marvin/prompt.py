@@ -21,6 +21,7 @@ STAGES = {
     "screen": "B6",
     "recipe": "B6",
     "capture": "B7",
+    "capture_verdict": "B7",
     "group_probe": "B8",
     "live": "B8",
     "escalate": "B15",
@@ -54,10 +55,48 @@ def tokens(text):
     return len(_encoder().encode_ordinary(text))
 
 
-def load(root=ROOT, *, floors=None):
+def _capture_text(files, root, mode):
+    """Render the opt-in instructions into the two documents the campaign freezes."""
+    sheet = (root / "CAPTURE.md").read_text(encoding="utf-8")
+    common, evidence, gate, report = re.split(r"(?m)^### (?:evidence|gate|report)\n", sheet)
+    b7 = common.replace("{mode}", mode) + (evidence if mode == "evidence" else gate)
+    rule = ("record a launch verdict with your reason before the group probe."
+            if mode == "evidence" else "the sequential test must pass before the group probe.")
+    replacements = {
+        "- Stage order:": "- Stage order: contract → pilot → data → learnability → fit → sampling → capture → FlowTTD → report.",
+        "- Capture is passed once.": f"- With capture={mode}, {rule} This applies in rehearsals too.",
+        "**If capture does not pass:**": "If admission is pending, consult B7. Changing the data, model, encoding or recipe requires fresh capture. Scheduled buffer refits retain admission.",
+        "**Figure 1, capture.**": report.strip(),
+        "Each figure uses common bin boundaries": "The pulls are descriptive. See B7 for the admission rule.",
+        "| Capture | `capture`": "| Capture | `capture` | Read B7 for the contract's admission rule |",
+    }
+    for name in ("MARVIN.md", "FLOWTTD_REFERENCE.md"):
+        text = files[name].decode()
+        if name == "FLOWTTD_REFERENCE.md":
+            text = text[:text.index("## B7. ")] + b7 + text[text.index("## B8. "):]
+        lines = []
+        for line in text.splitlines():
+            for prefix, replacement in replacements.items():
+                if line.startswith(prefix):
+                    line = replacement
+                    break
+            lines.append(line.replace("capture has passed", "the launch is admitted")
+                         .replace("capture passes", "the launch is admitted")
+                         .replace("capture pass,", "admission,"))
+        files[name] = ("\n".join(lines) + "\n").encode()
+
+
+def _files(root, floors, capture):
     files = {k: (root / k).read_bytes() for k in FILES}
     if floors is not None:
         files["floors.json"] = floors
+    if capture is not None:
+        _capture_text(files, root, capture)
+    return files
+
+
+def load(root=ROOT, *, floors=None, capture=None):
+    files = _files(root, floors, capture)
     reference = files["FLOWTTD_REFERENCE.md"].decode()
     limits = json.loads(files["floors.json"])["marvin_llm"]
     start, end = reference.index("# Part A ("), reference.index("# Part B (")
@@ -140,6 +179,8 @@ def bounded(value, limit=2000):
             "live_iterations",
             "measured_seconds",
             "public_certificate_count",
+            "fast_numerical",
+            "final_check_capacity",
             "pause",
             "reason",
             "protocol",
@@ -148,7 +189,7 @@ def bounded(value, limit=2000):
             k: value[k] for k in keep if k in value and tokens(serial(value[k])) < 350
         }
         # Keep the active recipe and bounded numerical decisions available after compaction.
-        for key in ("launch_recipe", "frozen_recipe", "best_by_stage", "results"):
+        for key in ("exact", "launch_recipe", "frozen_recipe", "best_by_stage", "results"):
             if key in value and tokens(serial({**out, key: value[key]})) + 60 <= limit:
                 out[key] = value[key]
         out.update(
@@ -159,15 +200,10 @@ def bounded(value, limit=2000):
     return {"paged": True, "detail": "Result exceeds Marvin response limit."}
 
 
-def freeze(campaign, receipt, assets=ROOT, *, floors=None):
+def freeze(campaign, receipt, assets=ROOT, *, floors=None, capture=None):
     folder = Path(campaign) / "marvin-reference"
     folder.mkdir(parents=True, exist_ok=True)
-    for name in FILES:
-        content = (
-            floors
-            if floors is not None and name == "floors.json"
-            else (assets / name).read_bytes()
-        )
+    for name, content in _files(assets, floors, capture).items():
         if hashlib.sha256(content).hexdigest() != receipt["sha256"][name]:
             raise ValueError(f"{name} digest changed during creation")
         with (folder / name).open("xb") as out:

@@ -17,24 +17,24 @@ You do not change the pipeline, the verifier or the host's code. Your work has f
 | 3. Campaign | Create the campaign and play Marvin through the host's channel | `campaign.md` |
 | 4. End | Give the mathematician the report, the numbers and the figures | `campaign.md`, last section |
 
-The files are in the folder of this skill.
+The files are in the folder of this skill. The rehearsal continuation rule in `campaign.md` applies to default capture. An explicit `capture` setting still requires a recorded launch verdict for `evidence` or a passing test for `gate`.
 
 ## Phase 1: the engine
 
 AgenticDD is an ordinary Python package: `pip install agenticdd`. Handle it as you would any package your user asks you to run. Below, `PYTHON` is the Python of the environment you choose.
 
-1. **Look first.** Take the Python environment you would normally use for this user: an active virtual or conda environment, a project environment, or `python3`. Run `PYTHON -m agenticdd doctor`. Try `~/.agenticdd/venv/bin/python -m agenticdd doctor` too: an earlier session may have made that environment. If one of them prints `AgenticDD ... ready`, go to step 4.
+1. **Look first.** Take the Python environment you would normally use for this user: an active virtual or conda environment, a project environment, or `python3`. Run `PYTHON -m agenticdd doctor` outside any source checkout with `PYTHONPATH` unset. Try `~/.agenticdd/venv/bin/python -m agenticdd doctor` too: an earlier session may have made that environment. This plugin requires `agenticdd>=1.2.0`. Go to step 4 only if the reported version is at least 1.2.0 and the engine is ready. For an older installation, ask the mathematician before upgrading it.
 2. **Choose where to install.** If the user already works in an environment of their own that is not the system Python and not the conda base, install there. Otherwise create one with `python3 -m venv ~/.agenticdd/venv` (Python 3.10 to 3.13). Never install into the system Python or the conda base without the mathematician's explicit yes: the installation can change the versions of their other packages.
 3. **Install.** Tell the mathematician in one sentence what you will do and how large it is, and ask for their go-ahead. If the environment already has PyTorch 2.2 or newer, pip reuses it and downloads about 100 MB. Otherwise it downloads about 300 MB and uses about 1.2 GB on disk, most of it PyTorch. Then:
 
    ```bash
-   PYTHON -m pip install agenticdd
+   PYTHON -m pip install 'agenticdd>=1.2.0'
    ```
 
-   On Linux without PyTorch, run `PYTHON -m pip install torch --index-url https://download.pytorch.org/whl/cpu` first; otherwise pip fetches the GPU build, about 2.5 GB. To update an existing installation: `PYTHON -m pip install --upgrade agenticdd`.
-4. **Remember the commands.** `PYTHON -m agenticdd doctor` prints the full paths of the two commands, `agenticdd` and `agenticdd-marvin`. Your shell starts fresh with every call, so an activated environment does not last: use these full paths in every later call. In the other files of this skill, `agenticdd` and `agenticdd-marvin` stand for them.
+   On Linux without PyTorch, run `PYTHON -m pip install torch --index-url https://download.pytorch.org/whl/cpu` first; otherwise pip fetches the GPU build, about 2.5 GB. After approval, update an existing installation with `PYTHON -m pip install --upgrade 'agenticdd>=1.2.0'`. Run the check in step 1 again. Stop if the engine is too old or unavailable.
+4. **Remember the commands.** `PYTHON -m agenticdd doctor` prints the full paths of the two commands, `agenticdd` and `agenticdd-marvin`. Run `agenticdd doctor` with the printed command path and confirm the same ready version before using it. Your shell starts fresh with every call, so an activated environment does not last: use these full paths in every later call. In the other files of this skill, `agenticdd` and `agenticdd-marvin` stand for them.
 
-If the installation fails, show the last lines of the output to the mathematician and stop. `scripts/setup.sh` in the folder of this skill is a fallback that installs from the repository into `~/.agenticdd/venv`; use it only when the package index cannot be reached.
+If the installation fails, show the last lines of the output to the mathematician and stop. `scripts/setup.sh` in the folder of this skill is a fallback that installs from the repository into `~/.agenticdd/venv`; use it only when the package index cannot be reached. Pass `--update` only with the mathematician's approval. Check the version again before proceeding.
 
 ## Where things go
 

@@ -164,6 +164,7 @@ class _Sites(_Problem):
 
     symmetry = "ordered"
     symmetry_group = "none declared"
+    categorical_source = "independent-uniform"
 
     def __init__(self, spec):
         super().__init__(spec)
@@ -393,8 +394,11 @@ def build_task(ns):
     name, reward, reward_max, unit, numerical, scale = _common(ns)
     kind = ns.get("KIND")
     valid = ns.get("valid") or (lambda design: True)
-    members = dict(name=name, version=f"{name}-own-v1", verifier=f"{name}-{'numerical' if numerical else 'exact'}-v1",
-                   reward_max=reward_max, numerical=numerical, scale=scale,
+    # FAST_REWARD: reward() is a fast, cautious reward and the checker file holds the exact one.
+    fast = _declared(ns, "FAST_REWARD", bool, False)
+    label = "-".join(filter(None, ("fast" if fast else "", "numerical" if numerical else ""))) or "exact"
+    members = dict(name=name, version=f"{name}-own-v1", verifier=f"{name}-{label}-v1",
+                   reward_max=reward_max, numerical=numerical, scale=scale, fast_reward=fast,
                    _reward=staticmethod(reward), _valid=staticmethod(valid))
     if numerical:
         label, divide = (str(unit[0]), unit[1]) if unit is not None else ("reward", 1)
@@ -476,7 +480,7 @@ def build_checker(problem_ns, checker_ns):
             # Two floating-point computations of one number agree up to rounding; within the declared
             # tolerance the verifier's value stands. This is agreement of two computations, not a certificate.
             mine = task.verify(obj)
-            if mine["valid"] and abs(mine["score"] - score) <= allowed:
+            if not task.fast_reward and mine["valid"] and abs(mine["score"] - score) <= allowed:
                 score = mine["score"]
         elif type(score) is not int:
             return {"valid": False}

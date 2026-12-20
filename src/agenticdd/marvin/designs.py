@@ -14,12 +14,12 @@ import uuid
 import numpy as np
 
 from agenticdd.contract import encoded, digest, score_value, seed_for
-from agenticdd.core import artifacts, deadline, ledger, runtime
-from agenticdd.marvin.lifecycle import local_move_setting
+from agenticdd.core import artifacts, deadline, exact, ledger, runtime
+from agenticdd.marvin.lifecycle import corruption_setting, local_move_setting
 from agenticdd.marvin.tools import _page, _private_keys, _rows_page, _text, public_certificate, public_rows, record
 
 
-def _worker_result(root, obj, proposed):
+def _worker_result(root, obj, proposed, until=math.inf):
     """No campaign writes in the child. Failed or killed verifiers cannot partially admit a design."""
     with runtime._connect(root) as db:
         state = runtime._read(db)
@@ -62,7 +62,7 @@ def _worker_result(root, obj, proposed):
                 for dist, i, reward in sorted(nearest, reverse=True)
             ],
         )
-        check = None
+        check = evidence = None
         fitted = False
         if (
             proposed
@@ -81,11 +81,22 @@ def _worker_result(root, obj, proposed):
                 and not (sealed and sealed[0])
                 and row["key"] not in private
             ):
-                check = artifacts.independent(
-                    state["contract"], state["admission"], task, obj
-                )
-                if check != {k: row[k] for k in ("valid", "key", "score")}:
-                    raise ValueError("independent target replay disagrees")
+                def replay(design):
+                    return artifacts.independent(state["contract"], state["admission"], task, design)
+
+                if exact.enabled(task, state["contract"]["discovery_protocol"]):
+                    if sealed or exact.known(db, row["key"]) == "refuted":
+                        return dict(row=row, public=result, independent=None, raw=raw)
+                    if time.monotonic() >= until:
+                        raise TimeoutError("proposal verification deadline reached")
+                    check, outcome, why, seconds = exact.evaluate(dict(row, object=obj), replay)
+                    evidence = dict(outcome=outcome, reason=why, seconds=seconds)
+                    if outcome != "confirmed" and why != "lower":
+                        check = None
+                else:
+                    check = replay(obj)
+                    if check != {k: row[k] for k in ("valid", "key", "score")}:
+                        raise ValueError("independent target replay disagrees")
                 if any(
                     state["results"].get(k, {}).get("corpus") for k in ("fit", "refit")
                 ):
@@ -93,6 +104,7 @@ def _worker_result(root, obj, proposed):
 
                     fitted = any(r["key"] == row["key"] for r in flow._corpus(state))
         return dict(
+            **({"evidence": evidence} if evidence else {}),
             row=row, public=result, independent=check, raw=raw, in_fitted_corpus=fitted
         )
 
@@ -103,7 +115,7 @@ def _worker(packet, notify_fd):
     try:
         answer = {
             "result": _worker_result(
-                Path(args["root"]), args["object"], args["proposed"]
+                Path(args["root"]), args["object"], args["proposed"], args.get("deadline", math.inf)
             )
         }
     except Exception as exc:
@@ -181,6 +193,16 @@ def _propose(db, state, verified, obj, reason, source):
             training.append(candidate)
             data["training_objects"] = len(training)
             data["marvin_training_count"] = n_marvin + 1
+    evidence = verified.get("evidence")
+    if evidence:
+        exact.record(db, row, verified["independent"], **evidence, revision=state["revision"] + 1)
+        state.setdefault("exact_timing", exact.timing(state["contract"]))
+        exact.refresh(state, db)
+        state["exact"] = exact.summary(db)
+        state["refuted_keys"] = exact.refuted_keys(db)
+        result["exact"] = exact.public_summary(state["exact"])
+        if evidence["outcome"] != "confirmed":
+            return
     if verified.get("independent") is not None:
         prior = state.get("prior", [])
         in_prior = any(r == obj or r.get("key") == key for r in prior)
@@ -205,6 +227,7 @@ def _propose(db, state, verified, obj, reason, source):
             change=None,
             occurrence=oid,
             independent=verified["independent"],
+            **({"fast_reward": True} if evidence else {}),
             novelty={
                 "in_prior": in_prior,
                 "in_fitted_corpus": verified["in_fitted_corpus"],
@@ -217,7 +240,7 @@ def _propose(db, state, verified, obj, reason, source):
             "INSERT INTO certificates(objkey,packet) VALUES(?,?)", (key, encoded(cert))
         )
         result["certificate"] = public_certificate(cert)
-        if state["mode"] == "discovery":
+        if state["mode"] == "discovery" and state["phase"] != "budget_review":
             state.update(
                 phase="target_reached",
                 stop_reason="target proposed by Marvin",
@@ -272,6 +295,7 @@ def _design(root, obj, reason, source):
                             root=str(Path(root).resolve()),
                             object=obj,
                             proposed=proposed,
+                            deadline=started + allowed,
                         )
                     )
                 )
@@ -331,9 +355,13 @@ def _design(root, obj, reason, source):
         db.commit()
         if error is not None:
             raise error
-    if proposed and state["phase"] == "target_reached":
+    if proposed and state["phase"] in runtime.TERMINAL:
         from agenticdd.marvin.figures import ensure
 
+        deadline.finalize(root)
+        if "exact_timing" in state:
+            with runtime._connect(root) as db:
+                result["exact"] = exact.public_summary(runtime._read(db)["exact"])
         ensure(root)
     return result
 
@@ -370,6 +398,7 @@ def propose_design(root, object, reason, source):
 
 def ask_flow(root, parent, radius, offset=0, limit=20):
     from agenticdd.core import field, flow
+    from agenticdd.flow.discrete import corruption_details
 
     _page(offset, limit)
     if (
@@ -415,6 +444,7 @@ def ask_flow(root, parent, radius, offset=0, limit=20):
         sampler,
         steps,
         constraints,
+        **corruption_setting(state, recipe, task),
     )
     center = task.encode(parent)
     if getattr(task, "categorical_sizes", None):
@@ -445,6 +475,7 @@ def ask_flow(root, parent, radius, offset=0, limit=20):
             )
         ]
     return dict(
+        corruption_details(task, recipe, radius),
         **_rows_page(rows, offset, limit),
         kind=kind,
         checkpoint=checkpoint,

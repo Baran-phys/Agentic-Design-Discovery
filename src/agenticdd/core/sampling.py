@@ -11,6 +11,7 @@ from agenticdd.contract import score_value, seed_for
 from agenticdd.core import field
 from agenticdd.core.capture import bin_index, empirical_best, evaluate_plan
 from agenticdd.core.flow import _corpus, _fit, capture_plan
+from agenticdd.flow.discrete import corruption_details, corruption_options
 
 
 def indexed_seeds(seed, domain, start, n):
@@ -47,13 +48,16 @@ def collect(
         settings["steps"],
         settings["constraints"],
         zero=zero,
+        **corruption_options(settings),
     )
+    launch = corruption_details(task, settings, radius)
     rows = []
     for action, s, r in zip(raw, seeds, repairs):
         if remaining() <= 0:
             raise TimeoutError("Verification reached its physical time budget")
         detail = {
             **(origin or {}),
+            **launch,
             "seed": s,
             "sampler": settings["sampler"],
             "steps": settings["steps"],

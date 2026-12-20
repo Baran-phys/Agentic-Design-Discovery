@@ -252,6 +252,11 @@ def pilot_price(
         "resolution_draws"
     ] * (3 * sample + 2 * verify)
     capture = p["panel_draws"] * (sample + verify)
+    panel_pricing = {}
+    if "capture" in state["contract"]:
+        base = capture
+        capture = p["panel_draws"] * (2 * sample + 3 * verify)
+        panel_pricing["capture_cost_ratio"] = capture / base if base else 1
     live = p["children"] * p["groups"] * p["live_iterations"]
     # Qualification ends at its iteration floor. Continuing discovery refits
     # at that boundary too, if it coincides with a scheduled buffer refit.
@@ -286,6 +291,12 @@ def pilot_price(
             (before + p["reserve_min_seconds"]) / (1 - p["post_share_min"]),
         ]
     )
+    if "exact_timing" in state and state["contract"]["discovery_protocol"] == 6:
+        from agenticdd.core import exact
+
+        seconds = state["exact_timing"]["seconds"]
+        reserve += exact.reserve(total, seconds)[0]
+        required = max(required, exact.minimum_wall(p, seconds, before, post))
     return dict(
         status="estimated_insufficient" if required > total else "estimated_affordable",
         calibration_id=pilot["calibration_id"],
@@ -299,6 +310,7 @@ def pilot_price(
         screen_sweep_slots=3 * positions,
         screen_seconds=screen,
         planned_capture_seconds=capture,
+        **panel_pricing,
         live_proposals=live,
         refits=refits,
         refit_updates=refit_updates,

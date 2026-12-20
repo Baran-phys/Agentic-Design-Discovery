@@ -2,6 +2,8 @@
 
 import json
 import math
+import sqlite3
+from contextlib import contextmanager
 from fractions import Fraction
 
 from agenticdd.contract import encoded, score_value
@@ -42,6 +44,160 @@ def _needs_exact_rank(db):
     ).fetchone()[0]
 
 
+_PRIVATE_SPLITS = ("holdout", "probe_holdout", "reference_pool", "validation_pool", "elite_reference")
+
+
+def private_keys(data):
+    return {r["key"] for split in _PRIVATE_SPLITS for r in data.get(split, []) if "key" in r}
+
+
+def session_private_keys(db, *, public_owners_only=False):
+    """Read only the private keys, including direct proposals without a class."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='session'").fetchone():
+        return set()
+    # Look up each private key in the class index. Reversing this join can
+    # cause SQLite to parse the whole session once per public design.
+    owners = (
+        "CROSS JOIN classes c ON c.key=json_extract(r.value,'$.key') AND c.sealed=0 "
+        if public_owners_only else ""
+    )
+    return {key for key, in db.execute(
+        "SELECT DISTINCT json_extract(r.value,'$.key') FROM session s, json_each(s.state,'$.results.acquire') p "
+        "CROSS JOIN json_each(p.value) r " + owners +
+        "WHERE json_extract(s.state,'$.contract.discovery_protocol')=6 "
+        "AND p.key IN (?,?,?,?,?) AND p.type='array' AND r.type='object'", _PRIVATE_SPLITS
+    ) if key is not None}
+
+
+class IneligibleCertificate(ValueError):
+    def __init__(self):
+        super().__init__("ineligible certificate in protocol 6 ledger")
+
+
+def require_public_key(db, key, private):
+    owner = db.execute("SELECT sealed FROM classes WHERE key=?", (key,)).fetchone()
+    if key in private or (owner and owner[0]):
+        raise IneligibleCertificate()
+    return owner
+
+
+def check_certificate(db, key, private):
+    """Check ownership before reading a historical packet or replaying its witness."""
+    owner = require_public_key(db, key, private)
+    # A direct proposal below the training threshold can still hit the target.
+    # It has no occurrence. All other certificates must point at a public draw.
+    try:
+        stored, stage, oid, kind = db.execute(
+            "SELECT json_extract(packet,'$.key'),json_extract(packet,'$.stage'),"
+            "json_extract(packet,'$.occurrence'),json_type(packet,'$.occurrence') "
+            "FROM main.certificates WHERE objkey=?", (key,)
+        ).fetchone()
+    except sqlite3.OperationalError as exc:
+        raise IneligibleCertificate() from exc
+    if stored != key:
+        raise IneligibleCertificate()
+    if stage == "propose_design" and kind == "null":
+        return
+    if not owner or kind != "integer" or type(oid) is not int or oid <= 0:
+        raise IneligibleCertificate()
+    public = db.execute(
+        "SELECT row_json FROM occurrences WHERE id=? AND sealed=0", (oid,)
+    ).fetchone()
+    if not public:
+        raise IneligibleCertificate()
+    row = json.loads(public[0])
+    if row.get("key") != key or row.get("sealed") is not False or row.get("valid") is not True:
+        raise IneligibleCertificate()
+
+
+@contextmanager
+def certificate_reader(db, read_state):
+    """Protect indexed reads on this disposable reader without shifting offsets.
+
+    Filtering the table would let the same index designate another certificate.
+    Check only when SQLite projects the packet, including for operator replay.
+    """
+    denied = None
+
+    def eligible(key):
+        nonlocal denied
+        try:
+            # The nested read observes the packet SELECT's SQLite snapshot.
+            state = read_state(db)
+            check_certificate(db, key, private_keys(state["results"].get("acquire", {})))
+        except IneligibleCertificate as exc:
+            denied = exc
+            raise
+        return 1
+
+    db.create_function("certificate_eligible", 1, eligible)
+    db.execute("""
+        CREATE TEMP VIEW certificates AS
+        SELECT id, objkey, CASE WHEN certificate_eligible(objkey) THEN packet END AS packet
+        FROM main.certificates
+    """)
+    try:
+        yield
+    except sqlite3.OperationalError:
+        # SQLite masks Python exceptions from scalar functions.
+        if denied is not None:
+            raise denied from None
+        raise
+
+
+def certificate_overview(db, state):
+    """Keep the original positions even when a historical entry must be withheld."""
+    if state["contract"].get("discovery_protocol") != 6:
+        return [json.loads(p) for p, in db.execute("SELECT packet FROM certificates ORDER BY id")], set()
+    private = None
+    blocked, packets = set(), []
+    for key, in db.execute("SELECT objkey FROM main.certificates ORDER BY id"):
+        if private is None:
+            private = private_keys(state["results"].get("acquire", {}))
+        try:
+            check_certificate(db, key, private)
+        except IneligibleCertificate:
+            blocked.add(key)
+            packets.append({"error": "ineligible certificate"})
+        else:
+            packet, = db.execute("SELECT packet FROM main.certificates WHERE objkey=?", (key,)).fetchone()
+            packets.append(json.loads(packet))
+    return packets, blocked
+
+
+def historical_exclusions(db, state, blocked=()):
+    """Keys once visible in public rows that can no longer be published."""
+    if state["contract"].get("discovery_protocol") != 6:
+        return set()
+    excluded = set(blocked)
+    private = private_keys(state["results"].get("acquire", {}))
+    if private:
+        excluded.update(key for key, in db.execute(
+            "SELECT c.key FROM json_each(?) p CROSS JOIN classes c ON c.key=p.value WHERE c.sealed=0",
+            (json.dumps(sorted(private)),),
+        ))
+    excluded.update(key for key, in db.execute(
+        "SELECT c.key FROM classes c JOIN occurrences o ON o.id=c.row_id WHERE c.sealed=1 AND o.sealed=0"
+    ))
+    key = ((state.get("exact") or {}).get("best") or {}).get("key")
+    if key is not None:
+        try:
+            require_public_key(db, key, private)
+        except IneligibleCertificate:
+            excluded.add(key)
+    return excluded
+
+
+def public_filter(excluded):
+    """Keep normal ledger queries on their original path."""
+    if not excluded:
+        return "", ()
+    return (
+        " AND COALESCE(json_extract(row_json,'$.key'),'') NOT IN (SELECT value FROM json_each(?))",
+        (json.dumps(sorted(excluded)),),
+    )
+
+
 def initialize(db):
     db.executescript("""
       CREATE TABLE IF NOT EXISTS occurrences (
@@ -56,13 +212,15 @@ def initialize(db):
     """)
 
 
-def cutoff(db):
-    count = db.execute("SELECT COUNT(*) FROM classes WHERE sealed=0").fetchone()[0]
+def cutoff(db, *, conflicts=None):
+    if conflicts is None:
+        conflicts = session_private_keys(db, public_owners_only=True)
+    count = db.execute("SELECT COUNT(*) FROM classes WHERE sealed=0").fetchone()[0] - len(conflicts)
     if not count:
         return None
     offset = (count - 1) // 4
-    if _needs_exact_rank(db):
-        row = eligible(db)[offset]
+    if _needs_exact_rank(db) or conflicts:
+        row = eligible(db, limit=offset + 1, conflicts=conflicts)[offset]
         return row["score"], row["key"]
     return db.execute(
         "SELECT score,key FROM classes WHERE sealed=0 ORDER BY score DESC,key LIMIT 1 OFFSET ?",
@@ -70,9 +228,9 @@ def cutoff(db):
     ).fetchone()
 
 
-def append(db, row, *, batch_start=False):
+def append(db, row, *, batch_start=False, conflicts=None):
     if batch_start:
-        boundary = cutoff(db)
+        boundary = cutoff(db, conflicts=conflicts)
         db.execute(
             "INSERT OR REPLACE INTO cutoffs VALUES(1,?,?)",
             (_storage(Fraction(boundary[0])), boundary[1]) if boundary else (None, None),
@@ -146,24 +304,50 @@ def _previous_best(db, stage):
     return best
 
 
-def eligible(db, limit=None):
+def eligible(db, limit=None, *, occurrences=False, conflicts=None):
     query = (
-        "SELECT o.row_json FROM classes c JOIN occurrences o ON o.id=c.row_id "
-        "WHERE c.sealed=0 ORDER BY c.score DESC,c.key"
+        "SELECT o.row_json,o.id FROM classes c JOIN occurrences o ON o.id=c.row_id "
+        "WHERE c.sealed=0"
     )
+    if conflicts is None:
+        conflicts = session_private_keys(db, public_owners_only=True)
+    params = ()
+    if conflicts:
+        query += " AND c.key NOT IN (SELECT value FROM json_each(?))"
+        params = (json.dumps(sorted(conflicts)),)
+    query += " ORDER BY c.score DESC,c.key"
     exact = _needs_exact_rank(db)
     rows = (
-        db.execute(query) if exact or limit is None
-        else db.execute(query + " LIMIT ?", (limit,))
+        db.execute(query, params) if exact or limit is None
+        else db.execute(query + " LIMIT ?", (*params, limit))
     )
     result = [
         {k: row[k] for k in ("key", "score", "object", "valid")}
-        for (packet,) in rows
+        | ({"_occurrence": oid} if occurrences else {})
+        for packet, oid in rows
         for row in (json.loads(packet),)
     ]
     if exact:
         result.sort(key=lambda row: (-score_value(row["score"]), row["key"]))
         return result[:limit]
+    return result
+
+
+def representatives(db, saved, eligible_rows, barred):
+    """Recover only eligible public occurrences at the original class score."""
+    ids = saved.get("representatives", {})
+    scores = {r["key"]: r["score"] for r in eligible_rows if r["key"] in ids}
+    result = {}
+    for key, oid in ids.items():
+        if type(oid) is not int or not 0 < oid < 2**63 or key in barred or key not in scores:
+            continue
+        item = db.execute("SELECT row_json FROM occurrences WHERE id=? AND sealed=0", (oid,)).fetchone()
+        if not item:
+            continue
+        row = json.loads(item[0])
+        if (row["key"] == key and row["valid"] is True and not row["sealed"]
+                and score_value(row["score"]) == score_value(scores[key])):
+            result[key] = dict(key=key, object=row["object"], score=row["score"], valid=True, _occurrence=oid)
     return result
 
 
@@ -174,11 +358,12 @@ def _interval(mean, n, alpha):
     return [max(0.0, mean - radius), min(1.0, mean + radius)]
 
 
-def yields(db, bounds, k):
+def yields(db, bounds, k, *, excluded=()):
+    extra, params = public_filter(excluded)
     streams = {}
     lo, hi = map(score_value, bounds) if bounds is not None else (None, None)
     for stage, recipe, hit, score, row_id in db.execute(
-        "SELECT stage,recipe,admitted,score,id FROM occurrences WHERE sealed=0 ORDER BY id"
+        "SELECT stage,recipe,admitted,score,id FROM occurrences WHERE sealed=0" + extra + " ORDER BY id", params
     ):
         stream = streams.setdefault(
             (stage, recipe),
@@ -197,8 +382,24 @@ def yields(db, bounds, k):
             "SELECT stage,recipe,SUM(wall),SUM(cpu),SUM(gpu) FROM charges GROUP BY stage,recipe"
         )
     }
+    # Earlier campaigns may have pooled multiple laws under one charge key.
+    # Never allocate those seconds between arms retrospectively.
+    laws = {}
+    for stage, recipe, law, count in db.execute(
+        "SELECT DISTINCT stage,recipe,json_extract(row_json,'$.origin.corruption'),"
+        "json_extract(row_json,'$.origin.corruption_count') FROM occurrences "
+        "WHERE sealed=0 AND stage IN ('live','trial','group_probe','capture','move_trial','screen')" + extra, params
+    ):
+        laws.setdefault((stage, recipe), set()).add((law or "bernoulli", count))
     results = []
     for i, ((stage, recipe), record) in enumerate(streams.items(), 1):
+        identities = laws.get((stage, recipe), set())
+        if len(identities) > 1:
+            record["corruption"] = "mixed"
+        elif identities:
+            law, count = next(iter(identities))
+            if law == "exact-count":
+                record.update(corruption=law, corruption_count=count)
         alpha = 0.05 / (2 * i * (i + 1))
         n, m = record["draws"], record["complete_blocks"]
         rate = record["top_entries"] / n
@@ -266,32 +467,75 @@ def _interval_endpoint(lo, hi, unit):
     return rounded if lo <= rounded <= hi else wire(estimate)
 
 
-def best_by_stage(db):
+def best_by_stage(db, private=None):
+    def public(row):
+        if private is None:
+            return True
+        owner = db.execute("SELECT sealed FROM classes WHERE key=?", (row["key"],)).fetchone()
+        return row["key"] not in private and owner == (0,)
+
     has_cache = db.execute("SELECT 1 FROM sqlite_master WHERE name='stage_best'").fetchone()
     rounded = has_cache and db.execute(
         "SELECT 1 FROM stage_best WHERE typeof(score)='real' AND abs(score)>=? LIMIT 1",
         (_FLOAT_INTEGER_LIMIT,),
     ).fetchone()
     if has_cache and not rounded:
-        return {
+        cached = {
             stage: {k: row[k] for k in ("score", "key", "object", "recipe", "origin")}
             for stage, packet in db.execute(
-                "SELECT b.stage,o.row_json FROM stage_best b JOIN occurrences o ON o.id=b.row_id"
+                "SELECT b.stage,o.row_json FROM stage_best b JOIN occurrences o ON o.id=b.row_id WHERE o.sealed=0"
             )
             for row in (json.loads(packet),)
         }
+        if all(public(row) for row in cached.values()):
+            return cached
     values = {}
     for stage, packet in db.execute(
         "SELECT stage,row_json FROM occurrences WHERE sealed=0 ORDER BY id"
     ):
         row = json.loads(packet)
-        if row["valid"] and (
+        if row["valid"] and public(row) and (
             stage not in values or score_value(row["score"]) > score_value(values[stage]["score"])
         ):
             values[stage] = {
                 k: row[k] for k in ("score", "key", "object", "recipe", "origin")
             }
     return values
+
+
+def capture_verdict(db, settings):
+    """Bind the verdict to the immutable packet, even across intervening tool calls."""
+    row = db.execute(
+        "SELECT packet FROM events WHERE action='capture' ORDER BY revision DESC LIMIT 1"
+    ).fetchone()
+    result = json.loads(row[0])["result"] if row else {}
+    if result.get("panel_id") != settings["panel_id"]:
+        raise ValueError("the latest purchased panel does not match the verdict")
+    return dict(complete=True, evidence=result["evidence"], **settings)
+
+
+def capture_records(db):
+    """One public record per purchase, including interrupted attempts and later verdicts."""
+    records = {}
+    for (packet,) in db.execute(
+        "SELECT packet FROM events WHERE action IN ('capture','capture_verdict','recover') "
+        "ORDER BY revision"
+    ):
+        event = json.loads(packet)
+        result = event.get("result", event)
+        if "capture_allocation" in result:
+            purchase = result["capture_allocation"]
+            record = dict(purchase, revision=event.get("revision"))
+            if "evidence" in result:
+                record.update(panel_id=result["panel_id"], evidence=result["evidence"])
+            else:
+                record.update(interrupted=True, reason=result.get("reason"))
+            records[purchase["attempt"]] = record
+        elif event.get("action") == "capture_verdict" and result.get("complete"):
+            record = records[result["evidence"]["attempt"]]
+            record.update(verdict=result["verdict"], reason=result["reason"],
+                          verdict_revision=event["revision"])
+    return list(records.values())
 
 
 def record_iterations(db, stage, revision, metrics):

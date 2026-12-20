@@ -8,9 +8,10 @@ from scipy.stats import beta
 
 from agenticdd.contract import digest, score_value, seed_for
 from agenticdd.learning import labels, select_parent
-from agenticdd.core import field
+from agenticdd.core import exact, field
 from agenticdd.core.flow import _fit
 from agenticdd.core.sampling import collect, indexed_seeds
+from agenticdd.flow.discrete import corruption_details, corruption_options
 
 
 def _distance(task, left, right):
@@ -72,6 +73,8 @@ def _buffer_refit(state, task, current, extra, remaining, seed, iteration):
     eligible = sorted(
         candidates.values(), key=lambda r: (-score_value(r["score"]), r["key"])
     )
+    if "_representatives" in state:
+        eligible = [{k: v for k, v in row.items() if k != "_occurrence"} for row in eligible]
     working = dict(state, eligible_rows=eligible)
     settings = flow.defaults("refit", working, task)
     flow.validate("refit", working, task, settings)
@@ -104,6 +107,14 @@ def _buffer_refit(state, task, current, extra, remaining, seed, iteration):
         settings=settings,
         corpus=flow._store_corpus(working, rows),
     )
+
+
+def _eligible_groups(groups, removed, refuted):
+    """Reconnect pending children just like children already in the archive."""
+    for parent, rows in groups:
+        while parent in removed:
+            parent = removed[parent]
+        yield parent, [r for r in rows if r["key"] not in refuted]
 
 
 def run(action, state, task, settings, observe, remaining, seed):
@@ -139,6 +150,7 @@ def run(action, state, task, settings, observe, remaining, seed):
             parent_sampling.assert_launch(screen, launch)
         parent_sampling.assert_launch(state["results"]["capture"], launch)
     policy = field.Policy(state["device"])
+    launch_details = corruption_details(task, sampler, settings["radius"])
     previous_live = state["results"].get("live", {})
     inline_refit = action == "live" and "resamples" in state["profile"]
     continuing = previous_live.get("fit_checkpoint") == ref and (
@@ -181,7 +193,35 @@ def run(action, state, task, settings, observe, remaining, seed):
     )
     if conditional and not (action == "live" and continuing):
         population = parent_sampling.fitted_rows(state)
-    archive = _archive(r for r in population if r["key"] not in blocked)
+    # Designs that the exact check refuted (fast-reward problems) are not parents again.
+    # They stay in the FlowTTD update like any other child.
+    fast = exact.enabled(task, version)
+    refuted = set(state.get("refuted_keys", ())) if fast else set()
+    barred = blocked | refuted
+    archive = _archive(r for r in population if r["key"] not in barred)
+    rule = state.get("contract", {}).get("parent_selection") if conditional else None
+    if rule:
+        from agenticdd.sampling import parent_selection
+
+        # The launch population is the seed set on every call; counts, parent
+        # links and admitted children come from the previous live call.
+        archive = parent_selection.seed_archive(
+            r for r in parent_sampling.fitted_rows(state) if r["key"] not in barred
+        )
+        lineage = {"expansions": 0, "admitted": False}
+        saved = previous_live.get("_parent_state") if action == "live" and continuing else None
+        if saved:
+            parent_selection.restore(
+                archive,
+                lineage,
+                saved,
+                {
+                    r["key"]: r
+                    for r in training + state.get("eligible_rows", [])
+                    if r["key"] not in barred
+                },
+                representatives={k: r for k, r in state.get("_representatives", {}).items() if k not in barred},
+            )
     if not archive:
         raise ValueError("FlowTTD has no eligible parent")
     scope = digest(launch) if conditional else _scope(state, sampler, fit, settings)
@@ -200,7 +240,7 @@ def run(action, state, task, settings, observe, remaining, seed):
         recent = deque(previous_keys, maxlen=window)
     try:
         for i in range(count):
-            if remaining() <= 0:
+            if not archive or remaining() <= 0:
                 break
             iteration = offset + i
             batch = []
@@ -212,10 +252,15 @@ def run(action, state, task, settings, observe, remaining, seed):
             informative = 0
             withheld = 0
             newrows = []
+            kept = []
+            removed = {}
             diagnostics = None
-            selector = parent_sampling.LaunchSelector(archive) if conditional else None
+            if rule:
+                selector = parent_selection.LineageSelector(archive, lineage)
+            else:
+                selector = parent_sampling.LaunchSelector(archive) if conditional else None
             for g in range(settings["groups"]):
-                if remaining() <= 0:
+                if not archive or remaining() <= 0:
                     break
                 if conditional:
                     key, entry, base, seeds, repairs, origin, draw = (
@@ -285,6 +330,8 @@ def run(action, state, task, settings, observe, remaining, seed):
                     and not row.get("sealed")
                     and row["key"] not in blocked
                 ]
+                if rule:
+                    kept.append((key, [r for r in local if r["key"] not in refuted]))
                 if inline_refit:
                     buffer.update((row["key"], row) for row in local)
                 keys.update(row["key"] for row in local)
@@ -306,6 +353,25 @@ def run(action, state, task, settings, observe, remaining, seed):
                         entry["best_child"]
                     ):
                         entry["best_child"] = best
+                if fast:
+                    # Only restrict future choices. All siblings still receive credit.
+                    fresh = set(state.get("refuted_keys", ())) - refuted
+                    refuted.update(fresh)
+                    barred.update(fresh)
+                    gone = fresh.intersection(archive)
+                    if gone and rule:
+                        blocked_keys = {k for k, j in selector.index.items() if selector.blocked[j]}
+                        removed.update({k: archive[k]["parent"] for k in gone})
+                        parent_selection._remove(archive, removed)
+                        if archive:
+                            selector = parent_selection.LineageSelector(archive, lineage)
+                            for k in blocked_keys.intersection(archive):
+                                selector.blocked[selector.index[k]] = True
+                    elif gone:
+                        for k in gone:
+                            del archive[k]
+                        if archive:
+                            selector = parent_sampling.LaunchSelector(archive)
                 # A group's credit depends on every sibling. Omit the full group if
                 # any sibling belongs to an immutable supervised validation class.
                 if any(row["key"] in blocked or row.get("sealed") for _, row in draw):
@@ -320,7 +386,7 @@ def run(action, state, task, settings, observe, remaining, seed):
                 ):
                     informative += 1
                     for (raw, _), label, reward in zip(draw, labels(scored), scored):
-                        item = dict(parent=parent, radius=r, raw=raw, label=label)
+                        item = dict(parent=parent, radius=r, raw=raw, label=label, **corruption_options(sampler))
                         if conditional:
                             item["reward"] = reward
                         batch.append(item)
@@ -365,6 +431,7 @@ def run(action, state, task, settings, observe, remaining, seed):
             fraction = informative / settings["groups"]
             if is_probe:
                 return dict(
+                    **launch_details,
                     complete=True,
                     passed=fraction >= state["profile"]["informative_fraction"],
                     informative_fraction=fraction,
@@ -401,6 +468,7 @@ def run(action, state, task, settings, observe, remaining, seed):
                     sampler["sampler"],
                     sampler["steps"],
                     sampler["constraints"],
+                    **corruption_options(sampler),
                 )
                 exploration = sum(
                     _distance(task, task.encode(parent), x) for x in old_raw
@@ -411,7 +479,24 @@ def run(action, state, task, settings, observe, remaining, seed):
                 applied += int(weight > 0)
             elif batch:
                 break
-            if conditional and i == 0 and not trial:
+            if rule:
+                if refuted:
+                    kept = _eligible_groups(kept, removed, refuted)
+                parent_selection.insert(archive, kept)
+                if i == 0 and not trial and not lineage["admitted"]:
+                    # As below: other public designs enter after the first whole
+                    # iteration of a launch, also when an earlier call stopped inside it.
+                    lineage["admitted"] = True
+                    parent_selection.admit(
+                        archive,
+                        (
+                            r
+                            for r in state.get("eligible_rows", [])
+                            if r["valid"] and r["key"] not in barred
+                        ),
+                    )
+                newrows = []
+            elif conditional and i == 0 and not trial:
                 # The launch population stays frozen for the whole first
                 # iteration. Public observations become parents thereafter.
                 newrows.extend(
@@ -419,6 +504,8 @@ def run(action, state, task, settings, observe, remaining, seed):
                     for r in state.get("eligible_rows", [])
                     if r["valid"] and r["key"] not in blocked
                 )
+            if refuted:
+                newrows = [r for r in newrows if r["key"] not in refuted]
             for row in newrows:
                 archive.setdefault(
                     row["key"],
@@ -465,6 +552,7 @@ def run(action, state, task, settings, observe, remaining, seed):
             if version == 6:
                 unique = len(set(recent) - {None})
                 metrics[-1].update(
+                    **launch_details,
                     collapse=len(recent) == window
                     and unique / window
                     < state["profile"]["collapse_distinct_class_fraction_min"],
@@ -528,7 +616,13 @@ def run(action, state, task, settings, observe, remaining, seed):
     if trial and done and applied:
         trials += 1
     return dict(
+        **launch_details,
         **({"_window_keys": list(recent)} if version == 6 and action == "live" else {}),
+        **(
+            {"_parent_state": parent_selection.dump(archive, lineage)}
+            if rule and action == "live"
+            else {}
+        ),
         **(
             dict(
                 buffer_refits=buffer_refits,
