@@ -188,3 +188,24 @@ def test_shortfall_remains_exact_for_rational_scores():
 
 def test_empty_class_key_cannot_be_qualified():
     assert exact.verdict(dict(key="", score=3), dict(key="", score=3, valid=True))[0] == "refuted"
+
+def test_repeated_checks_contribute_to_median_without_overwriting_history(tmp_path):
+    import sqlite3
+    with sqlite3.connect(tmp_path / "timings.db") as db:
+        state = dict(exact_timing={"seconds": 1}, contract={"verifier": {"median_seconds_per_exact_check": 1}})
+        for duration in [1, 2, 2, 100]:
+            exact.record(db, dict(key="same", score=3), dict(score=4), "confirmed", None, duration, 1)
+        assert exact.estimate_seconds(state, db) == 2
+        assert db.execute("SELECT COUNT(*) FROM exact_checks").fetchone()[0] == 1
+        state["contract"]["verifier"]["median_seconds_per_exact_check"] = 10
+        assert exact.estimate_seconds(state, db) == 10
+
+
+def test_time_limit_does_not_refute_an_unfinished_check():
+    import subprocess
+    db = book([9, 8])
+    def expired(_):
+        raise subprocess.TimeoutExpired("synthetic replay", 1)
+    result = exact.sweep(db, expired, 1)
+    assert result["owed"] and result["checked"] == result["refuted"] == 0
+    assert exact.refuted_keys(db) == []

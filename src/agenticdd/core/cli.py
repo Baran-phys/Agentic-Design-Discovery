@@ -361,7 +361,17 @@ def session(
     if op == "request":
         return host.request_turn(path)
     if op == "status":
-        return host.status(path)
+        result = host.status(path)
+        if _campaign()["contract"]["discovery_protocol"] == 6:
+            snapshot = runtime.inspect(root)
+            if warning := snapshot.get("report_warning"):
+                result.pop("final_message", None)
+                result["report_warning"] = warning
+                if "exact" in snapshot:
+                    from agenticdd.core.exact import public_summary
+
+                    result["exact"] = public_summary(snapshot["exact"])
+        return result
     if op == "respond":
         state = _campaign()
         answer = reply.get("response") or {}

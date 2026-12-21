@@ -1,93 +1,111 @@
 #!/bin/sh
-# Fallback: install or check the AgenticDD engine from the repository, in its own environment.
-# The usual way is `pip install agenticdd` (see SKILL.md). Use this script only when the package index
-# cannot be reached or a development version is wanted.
-#
-#   sh setup.sh            install if needed, then check
-#   sh setup.sh --update   reinstall the engine from the repository
-#
-# Everything goes into ~/.agenticdd (or $AGENTICDD_HOME). Nothing else on the machine is changed,
-# except that `uv` is installed for the user when no suitable Python (3.10 to 3.13) is found.
+# A bare invocation only diagnoses the installation. Changes require consent.
 set -eu
 
 HOME_DIR="${AGENTICDD_HOME:-$HOME/.agenticdd}"
 VENV="$HOME_DIR/venv"
-REF="${AGENTICDD_REF:-refs/heads/main}"
-ARCHIVE="https://github.com/Baran-phys/Agentic-Design-Discovery/archive/$REF.zip"
-# For development: AGENTICDD_SOURCE=/path/to/a/checkout installs from that folder instead.
-SOURCE="${AGENTICDD_SOURCE:-}"
+
+fail() {
+    echo "$*" >&2
+    exit 1
+}
+
+isolated() {
+    "$VENV/bin/python" -I -B -c 'import sys
+from pathlib import Path
+raise SystemExit(not (Path(sys.prefix).resolve() == Path(sys.argv[1]).resolve()
+                      and sys.prefix != sys.base_prefix))' "$VENV"
+}
 
 check() {
     [ -x "$VENV/bin/python" ] || return 1
-    "$VENV/bin/python" -I - <<'PY' || return $?
+    isolated || return 1
+    "$VENV/bin/python" -I -B - <<'PY' || return $?
 import importlib.metadata as m
-import re
+import re, sys
+if not (3, 10) <= sys.version_info[:2] <= (3, 13):
+    raise SystemExit(2)
 import agenticdd
 
 version = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:\.post\d+)?(?:\+[\w.]+)?", agenticdd.__version__)
-if not version or tuple(map(int, version.groups())) < (1, 2, 0):
+if not version or tuple(map(int, version.groups())) < (1, 2, 1):
     raise SystemExit(2)
 
-import agenticdd_heilbronn, torch, nevergrad
-assert any(e.name == "heilbronn-square" for e in m.entry_points().select(group="agenticdd.discovery_tasks"))
+import agenticdd_heilbronn, torch, nevergrad, numpy, scipy, networkx, tiktoken
+import sklearn, smac, threadpoolctl, x_transformers, ConfigSpace, matplotlib
+for group in ("agenticdd.discovery_tasks", "agenticdd.discovery_checkers"):
+    if not any(e.name == "heilbronn-square" for e in m.entry_points().select(group=group)):
+        raise SystemExit(1)
 print("engine", agenticdd.__version__, "| torch", torch.__version__, "| CPUs", __import__("os").cpu_count())
 PY
-    [ -x "$VENV/bin/agenticdd-marvin" ]
+    [ -x "$VENV/bin/agenticdd" ] && [ -x "$VENV/bin/agenticdd-marvin" ]
 }
 
-if [ "${1:-}" != "--update" ]; then
+if [ "$#" -eq 0 ]; then
     if check 2>/dev/null; then
         echo "AgenticDD engine ready: $VENV"
         exit 0
-    elif [ "$?" -eq 2 ]; then
-        echo "This plugin requires AgenticDD 1.2.0 or later. Ask before running setup.sh --update." >&2
-        exit 1
     fi
+    fail "AgenticDD 1.2.1 or later is required. Ask before --install (new environment) or --update (existing)."
 fi
+action="$1"
+shift
+case "$action" in
+    --install) [ ! -e "$VENV" ] && [ ! -L "$VENV" ] || fail "An environment already exists. Ask before --update." ;;
+    --update) [ -x "$VENV/bin/python" ] || fail "No working environment to update. Check $VENV first." ;;
+    *) fail "Use --install or --update, optionally followed by --development." ;;
+esac
 
-mkdir -p "$HOME_DIR"
-PY=""
-for candidate in python3.12 python3.11 python3.13 python3.10 python3; do
-    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; raise SystemExit(not ((3, 10) <= sys.version_info[:2] <= (3, 13)))' 2>/dev/null; then
-        PY="$candidate"
-        break
+SOURCE="${AGENTICDD_SOURCE:-}"
+REF="${AGENTICDD_REF:-}"
+if [ "$#" -eq 1 ] && [ "$1" = "--development" ]; then
+    if [ -n "$SOURCE" ]; then
+        [ -z "$REF" ] && [ -d "$SOURCE/examples/heilbronn" ] || fail "Choose one valid development source."
+        SOURCE=$(cd "$SOURCE" && pwd)
+    else
+        [ -n "$REF" ] || fail "Set AGENTICDD_SOURCE or AGENTICDD_REF for development."
     fi
-done
+elif [ "$#" -ne 0 ] || [ -n "$SOURCE$REF" ]; then
+    fail "Source overrides require explicit --development after --install or --update."
+fi
+ARCHIVE="https://github.com/Baran-phys/Agentic-Design-Discovery/archive/${REF:-refs/tags/v1.2.1}.zip"
 
-if [ -n "$PY" ]; then
-    echo "Using $PY to create $VENV"
-    [ -x "$VENV/bin/python" ] || "$PY" -m venv "$VENV"
-    "$VENV/bin/python" -m pip install --quiet --upgrade pip
-    PIP="$VENV/bin/python -m pip install"
+suitable() {
+    "$1" -I -B -c 'import sys; raise SystemExit(not ((3, 10) <= sys.version_info[:2] <= (3, 13)))' 2>/dev/null
+}
+
+if [ "$action" = "--install" ]; then
+    PY=""
+    for candidate in python3.12 python3.11 python3.13 python3.10 python3; do
+        if command -v "$candidate" >/dev/null 2>&1 && suitable "$candidate"; then
+            PY="$candidate"
+            break
+        fi
+    done
+    [ -n "$PY" ] || fail "Install Python 3.10 to 3.13 separately before continuing."
+    "$PY" -m venv "$VENV"
 else
-    echo "No Python 3.10 to 3.13 found: fetching one with uv"
-    if ! command -v uv >/dev/null 2>&1; then
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-        export PATH
-    fi
-    [ -x "$VENV/bin/python" ] || uv venv --python 3.12 "$VENV"
-    PIP="uv pip install --python $VENV/bin/python"
+    suitable "$VENV/bin/python" || fail "The environment needs Python 3.10 to 3.13."
 fi
 
-# On Linux the default PyTorch build carries GPU libraries of several gigabytes; the engine needs only the CPU build.
+isolated || fail "Python is outside the chosen virtual environment. Check $VENV before continuing."
+
+install_package() {
+    "$VENV/bin/python" -I -m pip install --upgrade "$@"
+}
+
 if [ "$(uname -s)" = "Linux" ]; then
-    $PIP torch --index-url https://download.pytorch.org/whl/cpu || echo "The CPU build of PyTorch was not reachable; the default build is installed instead."
+    "$VENV/bin/python" -I -m pip --isolated install 'torch>=2.2' --index-url https://download.pytorch.org/whl/cpu ||
+        fail "The CPU build of PyTorch is unavailable. Installation stopped."
 fi
 
-echo "Installing the engine (about 300 MB of download when PyTorch is not there yet; about 1.2 GB on disk)"
-# The Heilbronn problem first: the engine depends on it.
 if [ -n "$SOURCE" ]; then
-    $PIP "$SOURCE/examples/heilbronn"
-    $PIP "$SOURCE"
+    install_package "$SOURCE/examples/heilbronn"
+    install_package "$SOURCE"
 else
-    $PIP "agenticdd-heilbronn @ $ARCHIVE#subdirectory=examples/heilbronn"
-    $PIP "agenticdd @ $ARCHIVE"
+    install_package "agenticdd-heilbronn @ $ARCHIVE#subdirectory=examples/heilbronn"
+    install_package "agenticdd @ $ARCHIVE"
 fi
 
-if check; then
-    echo "AgenticDD engine ready: $VENV"
-else
-    echo "The engine requires AgenticDD 1.2.0 or later and did not pass the check. Show this output to the person who set up the tutorial." >&2
-    exit 1
-fi
+check || fail "The installed engine did not pass the AgenticDD 1.2.1 check."
+echo "AgenticDD engine ready: $VENV"

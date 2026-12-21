@@ -15,7 +15,7 @@ from pathlib import Path
 from agenticdd.contract import digest, encoded, score_value
 from agenticdd.stages import verified
 from agenticdd.marvin import lifecycle
-from agenticdd.core import artifacts, exact, ledger, source
+from agenticdd.core import artifacts, certificates, exact, ledger, source
 from agenticdd.core.source_codecs import bind_geometry, categorical_signature, encoding_reference
 from agenticdd.core.profile import floor_profile, validate_contract, verify_signature
 from agenticdd.core.floor_reporting import floor_report
@@ -290,7 +290,7 @@ def create(
 
 
 def actions(s):
-    if s.get("pause") or s["pending"] or s["phase"] in TERMINAL:
+    if s.get("pause") or s["pending"] or s.get("ordinary_check") or s["phase"] in TERMINAL:
         return []
     choices = {
         "learnability": ["learnability", "codec"],
@@ -338,14 +338,25 @@ def inspect(root):
         extra, params = ledger.public_filter(excluded)
         counts = db.execute("SELECT COUNT(*) FROM occurrences WHERE sealed=0" + extra, params).fetchone()[0]
         if lifecycle.version(s):
+            warnings = []
+            if excluded:
+                warnings.append("Ineligible historical evidence withheld.")
+                if s["phase"] == "target_reached" and len(certs) == len(blocked):
+                    warnings.append("The recorded target stop has no public certificate.")
             if s.get("report_figures"):
                 from agenticdd.marvin import figures
 
                 try:
-                    figures.check_receipt(s, excluded, blocked)
-                except (ledger.IneligibleCertificate, OSError):
+                    figures.check_receipt(root, s, excluded, blocked)
+                except (figures.UnavailableFigures, ledger.IneligibleCertificate) as error:
                     s.pop("report_figures", None)
-            if ("exact" in s and exact._exists(db) and
+                    warnings.append(str(error) if isinstance(error, figures.UnavailableFigures)
+                                    else "Figures withheld because the training corpus includes private evidence.")
+            if warnings:
+                s["report_warning"] = " ".join(warnings)
+            if "exact_timing" in s and (s["phase"] == "interrupted" or s.get("ordinary_check")):
+                exact.reconcile(s, db, excluded=excluded)
+            elif ("exact" in s and exact._exists(db) and
                     (excluded or exact.needs_redaction(db, ledger.private_keys(s["results"].get("acquire", {}))))):
                 wanted = exact.REPORTED if s["phase"] in TERMINAL else 1
                 s["exact"] = exact.summary(db, wanted, excluded=excluded)
@@ -365,6 +376,7 @@ def inspect(root):
                 if lifecycle.version(s)
                 else {}
             ),
+            **({"report_warning": s["report_warning"]} if s.get("report_warning") else {}),
             protocol=s["contract"]["discovery_protocol"],
             revision=s["revision"],
             phase=s["phase"],
@@ -905,6 +917,7 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
         if radius_slot and not db.in_transaction:
             # Keep the slot, certificate and its streamed charge in one outer transaction.
             db.execute("BEGIN")
+        deferred = None
         if atomic:
             db.execute("SAVEPOINT target_certificate")
         try:
@@ -947,9 +960,13 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
                         key=lambda r: r.get("revision", -1),
                         default={},
                     )
+                    if lifecycle.version(s):
+                        from agenticdd.core import flow
+
+                        current = flow._fit(s)
                     if action == "live" and origin.get("supervised_corpus") and "resamples" in s["profile"]:
                         current = {"corpus": origin["supervised_corpus"]}
-                    if current:
+                    if current.get("corpus"):
                         corpusfile = Path(s["root"]) / "fit-corpora" / current["corpus"]
                         if (
                             digest(json.loads(corpusfile.read_bytes()))
@@ -961,58 +978,49 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
                             for r in json.loads(corpusfile.read_bytes())
                         )
                     fast = exact.enabled(task, s["contract"].get("discovery_protocol"))
-                    replay = independent or (
-                        lambda design: artifacts.independent(
-                            s["contract"], s["admission"], task, design
-                        )
+                    cert = dict(
+                        **(
+                            {
+                                "design_origin": row["design_origin"],
+                                "flowttd_result": stage == "live"
+                                and recipe.rsplit("/", 1)[-1] == "learned",
+                            }
+                            if lifecycle.version(s)
+                            else {}
+                        ),
+                        novelty=novelty,
+                        object=obj,
+                        score=row["score"],
+                        key=row["key"],
+                        witness=row["witness"],
+                        raw=raw,
+                        raw_object=initial,
+                        raw_valid=before["valid"],
+                        repair_seed=seed,
+                        repair_changed=changed,
+                        change=dict(before=initial, after=obj) if changed else None,
+                        repair_reason=row["repair_reason"],
+                        origin=origin,
+                        stage=stage,
+                        recipe=recipe,
+                        occurrence=oid,
+                        **({"fast_reward": True} if fast else {}),
+                        codec=s["codec"],
+                        revision=s["revision"],
+                        contract_sha256=digest(s["contract"]),
                     )
-                    if not fast:
-                        check = replay(obj)
+                    if fast:
+                        target_candidate = False
+                        if exact.known(db, row["key"]) != "refuted" and not any(
+                                item["key"] == row["key"] for item in certificates.pending(db)):
+                            certificates.defer(db, cert)
+                            deferred = cert
+                    else:
+                        check = independent(obj) if independent else artifacts.independent(
+                            s["contract"], s["admission"], task, obj)
                         if check != {k: row[k] for k in ("valid", "key", "score")}:
                             raise ValueError("independent target replay disagrees")
-                    elif row["sealed"] or exact.known(db, row["key"]) == "refuted" or remaining() <= 0:
-                        check = None
-                    else:
-                        check, outcome, why, seconds = exact.evaluate(dict(row, object=obj), replay)
-                        exact.record(db, row, check, outcome, why, seconds, s["revision"] + 1)
-                        if outcome != "confirmed":
-                            s.setdefault("refuted_keys", []).append(row["key"])
-                            check = None
-                    if check is None:
-                        target_candidate = False
-                    else:
-                        cert = dict(
-                            **(
-                                {
-                                    "design_origin": row["design_origin"],
-                                    "flowttd_result": stage == "live"
-                                    and recipe.rsplit("/", 1)[-1] == "learned",
-                                }
-                                if lifecycle.version(s)
-                                else {}
-                            ),
-                            novelty=novelty,
-                            object=obj,
-                            score=row["score"],
-                            key=row["key"],
-                            witness=row["witness"],
-                            raw=raw,
-                            raw_object=initial,
-                            raw_valid=before["valid"],
-                            repair_seed=seed,
-                            repair_changed=changed,
-                            change=dict(before=initial, after=obj) if changed else None,
-                            repair_reason=row["repair_reason"],
-                            origin=origin,
-                            stage=stage,
-                            recipe=recipe,
-                            occurrence=oid,
-                            independent=check,
-                            **({"fast_reward": True} if fast else {}),
-                            codec=s["codec"],
-                            revision=s["revision"],
-                            contract_sha256=digest(s["contract"]),
-                        )
+                        cert["independent"] = check
                         db.execute(
                             "INSERT INTO certificates(objkey,packet) VALUES(?,?)",
                             (row["key"], encoded(cert)),
@@ -1024,6 +1032,10 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
         finally:
             if atomic:
                 db.execute("RELEASE target_certificate")
+        if deferred is not None:
+            replay = independent or (lambda design: artifacts.independent(
+                s["contract"], s["admission"], task, design, timeout=remaining()))
+            target_candidate = certificates.attempt(db, s, deferred, replay, remaining)
         if target_candidate and not row["sealed"] and s["mode"] == "discovery":
             raise PublicTarget(stage)
         if stage == "live" and lifecycle.version(s) and "parent_selection" in s["contract"]:
@@ -1481,7 +1493,7 @@ def advance(
             s["_representatives"] = representatives
         recipe = _stream_recipe(s, task, action, cfg)
         independent = None
-        if s["mode"] == "qualification" and s["contract"]["discovery_protocol"] in (
+        if "exact_timing" not in s and s["mode"] == "qualification" and s["contract"]["discovery_protocol"] in (
             5,
             6,
         ):
@@ -1687,20 +1699,16 @@ def advance(
                 )
             s.update(phase="interrupted", stop_reason=result["detail"])
             error = exc
-        if error is None and "exact_timing" in s:
-            if s["phase"] not in TERMINAL and result.get("complete"):
-                exact.sweep(
-                    db, lambda obj: artifacts.independent(s["contract"], s["admission"], task, obj),
-                    s["revision"] + 1, remaining=remaining, commit_each=invocation_id is not None,
-                )
-            s["refuted_keys"] = exact.refuted_keys(db)
-            affordable = exact.refresh(s, db)
-            if action == "pilot" and affordable and result.get("calibration_id") and "feasibility" in result:
-                quote = result["feasibility"] = source.feasibility_quote(s, task, result)
-                if quote["status"] == "estimated_insufficient":
-                    result.update(complete=False, reason="estimated_insufficient_budget")
-                    s.update(phase="budget_review", stop_reason=result["reason"])
-            s["exact"] = exact.summary(db, exact.REPORTED if s["phase"] in TERMINAL else 1)
+        ordinary = False
+        if "exact_timing" in s:
+            if error is None:
+                exact.refresh(s, db)
+            exact.reconcile(s, db)
+            ordinary = s["phase"] not in TERMINAL and result.get("complete")
+            if ordinary and invocation_id:
+                # The event settles the search. Only the remaining check cost
+                # can be outstanding if the supervisor loses this worker.
+                s["ordinary_check"] = dict(s["pending"])
         meter.tick(meter.last)
         w, cpu = meter.wall - meter_start, meter.cpu - meter_cpu
         s.pop("public_keys_before_acquire", None)
@@ -1709,7 +1717,7 @@ def advance(
         s["revision"] += 1
         if "capture_allocation" in s["pending"]:
             result["capture_allocation"] = s["pending"]["capture_allocation"]
-        s["pending"] = None
+        s["pending"] = s.get("ordinary_check")
         needs_report = lifecycle.version(s) and (
             action == "live" or s["phase"] in TERMINAL
         )
@@ -1751,6 +1759,29 @@ def advance(
         db.commit()
         if error is not None:
             raise error
+        if ordinary:
+            def replay(obj):
+                return artifacts.independent(s["contract"], s["admission"], task, obj, timeout=remaining())
+
+            exact.sweep(db, replay, s["revision"], remaining=remaining, commit_each=True, state=s)
+            s.pop("ordinary_check", None)
+            s["pending"] = None
+            affordable = exact.refresh(s, db)
+            if action == "pilot" and affordable and result.get("calibration_id") and "feasibility" in result:
+                quote = result["feasibility"] = source.feasibility_quote(s, task, result)
+                if quote["status"] == "estimated_insufficient":
+                    result.update(complete=False, reason="estimated_insufficient_budget")
+                    s.update(phase="budget_review", stop_reason=result["reason"])
+            if s["phase"] in TERMINAL:
+                needs_report = True
+                s.update(report_due=s["revision"], ended=time.time())
+            exact.reconcile(s, db)
+            meter.tick(meter.last)
+            event.update(phase=s["phase"], result=_public(result, action),
+                         wall_seconds=meter.wall - meter_start, cpu_seconds=meter.cpu - meter_cpu)
+            db.execute("UPDATE events SET packet=? WHERE revision=?", (encoded(event), s["revision"]))
+            _save(db, s)
+            db.commit()
     if needs_report and invocation_id is None:
         from agenticdd.core import deadline
         from agenticdd.marvin.figures import ensure
@@ -1761,9 +1792,34 @@ def advance(
     return inspect(root)
 
 
+def reconcile_ordinary(db, state, wall, cpu, *, expired):
+    """The search event already exists. Settle only its unpaid verification interval."""
+    pending = state.pop("ordinary_check")
+    event = state["history"][-1]
+    if (event["invocation_id"] != pending["invocation_id"] or event["revision"] != state["revision"]):
+        raise ValueError("unmatched exact check reservation")
+    wall, cpu = charge_unsettled_time(db, pending, event["action"], "exact", wall, cpu,
+                                      state["contract"]["budget"]["gpu_count"])
+    if not expired:
+        state["interruption"] = dict(phase=state["phase"], action=event["action"], revision=state["revision"])
+    state.update(phase="budget_review" if expired else "interrupted", pending=None,
+                 stop_reason="hard_wall_deadline" if expired else "interrupted during exact checks",
+                 report_due=state["revision"], ended=time.time(), cpu_complete=False)
+    exact.refresh(state, db)
+    exact.reconcile(state, db)
+    event.update(phase=state["phase"], wall_seconds=wall, cpu_seconds=cpu)
+    db.execute("UPDATE events SET packet=? WHERE revision=?", (encoded(event), state["revision"]))
+    _save(db, state)
+    db.commit()
+
+
 def recover(root, revision):
     with _writer(root), _connect(root, write=True) as db:
         s = _read(db)
+        if revision == s["revision"] and s.get("ordinary_check"):
+            elapsed = max(0.0, time.time() - s["ordinary_check"]["started"])
+            reconcile_ordinary(db, s, elapsed, 0, expired=False)
+            return inspect(root)
         if (
             revision == s["revision"]
             and not s["pending"]
@@ -1773,9 +1829,15 @@ def recover(root, revision):
             if lifecycle.version(s) and interruption.get("revision") == revision:
                 from agenticdd.marvin.tools import record
 
+                if "exact_timing" in s:
+                    # An older interruption may have had no report opening.
+                    exact.refresh(s, db)
                 s.update(phase=interruption["phase"], stop_reason=None)
                 s.pop("interruption")
-                s.pop("ended", None)
+                if "exact_timing" in s:
+                    exact.reconcile(s, db)
+                if s["phase"] not in TERMINAL:
+                    s.pop("ended", None)
                 record(
                     db,
                     s,
@@ -1843,6 +1905,11 @@ def recover(root, revision):
             stop_reason=result,
             revision=revision + 1,
         )
+        if pending.get("confirmed_stop"):
+            s.update(phase="target_reached", stop_reason=pending["confirmed_stop"])
+            s.pop("interruption", None)
+        if "exact_timing" in s:
+            exact.reconcile(s, db)
         db.execute(
             "INSERT INTO events VALUES(?,?,?)",
             (s["revision"], "recover", encoded(result)),
@@ -1853,6 +1920,7 @@ def recover(root, revision):
 
 def verify(root, index):
     with _connect(root) as db:
+        db.execute("BEGIN")
         s = _read(db)
         item = db.execute(
             "SELECT packet,objkey FROM certificates ORDER BY id LIMIT 1 OFFSET ?", (index,)
@@ -1860,6 +1928,9 @@ def verify(root, index):
         if index < 0 or not item:
             raise ValueError("unknown certificate")
         cert = json.loads(item[0])
+        stored = (s["contract"]["discovery_protocol"] == 6 and
+                  exact.stored(db, cert, item[1], s["contract"]))
+        db.commit()  # Independent replay may take much longer than the SQLite writer timeout.
         s["codec"] = cert.get("codec", "native")
         task = _task(s)
         raw = (
@@ -1885,7 +1956,7 @@ def verify(root, index):
         if exact.enabled(task, s["contract"]["discovery_protocol"]):
             observed = _verification(task, obj, s)
             if (cert.get("contract_sha256") != digest(s["contract"])
-                    or not exact.stored(db, cert, item[1], s["contract"]) or observed["valid"] is not True
+                    or not stored or observed["valid"] is not True
                     or observed["key"] != cert["key"] or observed["score"] != cert["score"]
                     or exact.verdict(observed, check)[0] != "confirmed"):
                 raise ValueError("certificate disagrees with checked reward")

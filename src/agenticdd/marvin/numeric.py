@@ -296,7 +296,8 @@ def pilot_price(
 
         seconds = state["exact_timing"]["seconds"]
         reserve += exact.reserve(total, seconds)[0]
-        required = max(required, exact.minimum_wall(p, seconds, before, post))
+        initial = state["contract"]["verifier"].get("median_seconds_per_exact_check")
+        required = max(required, exact.minimum_wall(p, seconds, before, post, admission_seconds=initial))
     return dict(
         status="estimated_insufficient" if required > total else "estimated_affordable",
         calibration_id=pilot["calibration_id"],

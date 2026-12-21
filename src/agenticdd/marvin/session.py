@@ -35,6 +35,7 @@ def public_summary(value):
             "frozen_recipe",
             "public_certificate_count",
             "report_figures",
+            "report_warning",
             "fast_numerical",
             "final_check_capacity",
         )
@@ -254,14 +255,21 @@ def turn_open(path, manifest, events, append, status):
             from agenticdd.marvin import figures
 
             deadline.finalize(root)
+            info = figures.ensure(root)
+            snapshot = runtime.inspect(root)
+            warning = snapshot.get("report_warning") or info.get("report_warning")
+            if warning:
+                text += "\n\n" + warning
             if "exact_timing" in state:
-                status = runtime.inspect(root).get("exact")
+                capacity = snapshot.get("final_check_capacity")
+                if capacity is not None:
+                    text += f"\nThe current reserve allows up to {capacity} final checks."
+                status = snapshot.get("exact")
                 if status:
                     if state.get("fast_numerical"):
                         text += "\nReport all numerical rewards as computed values."
                     text += ("\n\nThe backend reports the highest checked value among confirmed designs. "
                              "Stage scores are fast rewards. " + json.dumps(exact.public_summary(status)))
-            info = figures.ensure(root)
             bins = figures.history(root, 0, 10)
             text += "\n\nHost figures and first measured bins: " + json.dumps(
                 prompt.bounded({"figures": info, "bins": bins}, 1000)

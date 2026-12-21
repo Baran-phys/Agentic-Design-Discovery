@@ -403,3 +403,42 @@ def test_long_yields_and_radius_evidence_have_read_only_cursors(tmp_path, monkey
         result["rows"] == cells
         and runtime.inspect(tmp_path)["revision"] == state["revision"]
     )
+
+def test_long_result_retains_publication_warning():
+    from agenticdd.marvin import session, prompt
+    snapshot = session.public_summary(dict(
+        protocol=6, public_certificates=[], best_by_stage={}, results={}, report_warning="evidence withheld",
+        exact=dict(checked=1, refuted=0, confirmed=1, best=None, owed=True)))
+    snapshot["extra"] = "value " * 4000
+    compact = prompt.bounded(snapshot, 400)
+    assert compact["report_warning"] == "evidence withheld" and compact["exact"]["owed"]
+
+
+def test_b11_consistent_with_deferred_checks_and_opening():
+    import hashlib
+    from pathlib import Path
+    from agenticdd.marvin import prompt
+    notes = prompt.section("B11")
+    assert "After every action the backend runs" not in notes
+    assert "The verifier is the contract's exact scorer." not in notes
+    assert "pending" in notes and "numerical" in notes
+    opening, receipt = prompt.load()
+    assert receipt["always_loaded_tokens"] == 4000
+    assert hashlib.sha256(opening.encode()).hexdigest() == "64a8e1fd16825dabe25f642d7cafb660c5b260a76eb6cc800dd956a39b67013f"
+    draft = Path(__file__).resolve().parents[1] / "docs/marvin-drafts/FLOWTTD_REFERENCE.md"
+    assert draft.read_bytes() == (prompt.ROOT / draft.name).read_bytes()
+
+def test_an_existing_campaign_reads_its_frozen_b11(tmp_path):
+    from agenticdd.marvin import prompt
+    import shutil
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    for name in prompt.FILES:
+        shutil.copy(prompt.ROOT / name, assets)
+    sheet = assets / "FLOWTTD_REFERENCE.md"
+    sheet.write_text(sheet.read_text().replace("**Fast reward.**", "Frozen historical fixture"))
+    _, receipt = prompt.load(assets)
+    prompt.freeze(tmp_path, receipt, assets)
+    old = prompt.checked(tmp_path, receipt, "FLOWTTD_REFERENCE.md")
+    assert "Frozen historical fixture" in prompt.section("B11", old)
+    assert "Frozen historical fixture" not in prompt.section("B11")

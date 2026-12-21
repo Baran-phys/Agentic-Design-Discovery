@@ -212,3 +212,22 @@ def test_the_channel_names_itself_by_the_full_path_of_the_installed_command(monk
     assert agent_bridge._me() == str(command)
     monkeypatch.setattr(sys, "argv", ["/somewhere/agenticdd/agent_bridge.py", "ROOT", "next"])
     assert agent_bridge._me() == f"{sys.executable} -m agenticdd.agent_bridge"
+
+@pytest.mark.parametrize("has_receipt", [False, True])
+def test_summary_uses_only_validated_receipt(tmp_path, monkeypatch, capsys, has_receipt):
+    from agenticdd import agent_bridge
+    for revision in (2, 99):
+        folder = tmp_path / "figures" / f"revision-{revision}"
+        folder.mkdir(parents=True)
+        (folder / "boosting.png").write_bytes(b"synthetic")
+    def reply(op, root):
+        if op == "status":
+            return {"status": "completed", "final_message": "unsafe old report"}
+        return dict(protocol=6, phase="target_reached", revision=2, report_warning="evidence withheld",
+                    report_figures=dict(directory="figures/revision-2", revision=2) if has_receipt else None)
+    monkeypatch.setattr(agent_bridge, "_cli", reply)
+    agent_bridge.summary(tmp_path)
+    output = capsys.readouterr().out
+    assert "revision-99" not in output and "unsafe old report" not in output
+    assert ("revision-2" in output) == has_receipt
+    assert "evidence withheld" in output

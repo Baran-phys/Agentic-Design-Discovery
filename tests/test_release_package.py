@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PRIVATE = ("ledger_archive", "lineage_analysis", "lineage_rehearsal",
            "lineage_replay", "rehearsal_storage", "storage_budget")
 RESOURCES = {
-    "core/exact.py", "flow/discrete.py", "marvin/capture_panel.py",
+    "core/certificates.py", "core/exact.py", "flow/discrete.py", "marvin/capture_panel.py",
     "marvin/capture_process.py", "sampling/parent_selection.py",
     "marvin/CAPTURE.md", "marvin/MARVIN.md", "marvin/FLOWTTD_REFERENCE.md",
     "marvin/cl100k_base.tiktoken.gz", "marvin/floors.json", "marvin/floors.tutorial.json",
@@ -39,7 +39,7 @@ def distributions(tmp_path_factory):
     shutil.copytree(ROOT / "src/agenticdd", base / "src/agenticdd",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for name in ("tests/test_discrete_golden.py", "tests/test_discrete_campaign_golden.py",
-                 "tests/test_certificate_eligibility.py"):
+                 "tests/test_certificate_eligibility.py", "tests/test_exact_interruption.py", "tests/test_report_recovery.py"):
         (base / name).parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / name, base / name)
     # Exercise exclusions even in a publication tree where the originals are absent.
@@ -67,7 +67,7 @@ def test_engine_version_and_commands(distributions):
     for data in (wheel.read(metadata), archive.extractfile(files["PKG-INFO"]).read()):
         package = BytesParser().parsebytes(data)
         assert package["Name"] == "agenticdd"
-        assert package["Version"] == __version__ == "1.2.0"
+        assert package["Version"] == __version__ == "1.2.1"
     scripts = ConfigParser()
     scripts.read_string(wheel.read(info + "/entry_points.txt").decode())
     assert dict(scripts["console_scripts"]) == {
@@ -81,7 +81,7 @@ def test_resources_in_both_distributions(distributions):
         path = "agenticdd/" + name
         expected = (ROOT / "src" / path).read_bytes()
         assert wheel.read(path) == archive.extractfile(files["src/" + path]).read() == expected
-    for test in ("discrete_golden", "discrete_campaign_golden", "certificate_eligibility"):
+    for test in ("discrete_golden", "discrete_campaign_golden", "certificate_eligibility", "exact_interruption", "report_recovery"):
         assert f"tests/test_{test}.py" in files
 
 
@@ -113,6 +113,8 @@ def test_public_tree_excludes_only_the_named_research_tools():
 def test_release_documents_identify_the_engine_and_protocol_options():
     readme = (ROOT / "README.md").read_text()
     inventory = (ROOT / "MANIFEST.md").read_text()
-    assert "1.2.0" in readme and "1.2.0" in inventory
+    assert "1.2.0" in readme
+    assert "1.2.1" in readme and "1.2.1" in inventory
+    assert "120 Python modules" in inventory and "132 test modules" in inventory
     for setting in ("endpoint_skip", "exact-count", "capture_margin", "lineage-puct-v1"):
         assert setting in readme

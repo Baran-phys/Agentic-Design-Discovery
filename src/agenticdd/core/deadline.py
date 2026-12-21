@@ -62,6 +62,12 @@ def worker(packet, notify_fd):
     os.write(notify_fd, b"1")
 
 
+class WorkerExit(RuntimeError):
+    def __init__(self, detail, cpu):
+        super().__init__("Discovery worker exited before settlement: " + detail)
+        self.cpu = cpu
+
+
 def _supervise(packet, until, *, worker_module=None):
     # Pin a source-tree launcher to the same module as its parent. The wheel
     # works identically when this location is site-packages.
@@ -99,19 +105,23 @@ def _supervise(packet, until, *, worker_module=None):
             if process is not None:
                 # Never reap the leader before signaling its group. Its PID
                 # stays reserved to this child, even if it already exited.
+                pid = 0
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                _, status, usage = os.wait4(process.pid, 0)
+                except PermissionError:
+                    # On macOS an already exited group leader can return EPERM.
+                    pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+                    if not pid:
+                        raise
+                if not pid:
+                    _, status, usage = os.wait4(process.pid, 0)
                 process.returncode = os.waitstatus_to_exitcode(status)
         if not ready and not expired:
             logs.seek(0, os.SEEK_END)
             logs.seek(max(0, logs.tell() - 1500))
-            raise RuntimeError(
-                "Discovery worker exited before settlement: "
-                + logs.read().decode(errors="replace")
-            )
+            raise WorkerExit(logs.read().decode(errors="replace"), usage.ru_utime + usage.ru_stime)
     return expired, usage.ru_utime + usage.ru_stime
 
 
@@ -120,10 +130,14 @@ def final_pass(args):
     with runtime._connect(args["root"], write=True) as db:
         state = runtime._read(db)
         task = runtime._task(state)
+        def remaining():
+            return args["deadline"] - time.monotonic()
+
         exact.sweep(
-            db, lambda obj: artifacts.independent(state["contract"], state["admission"], task, obj),
+            db, lambda obj: artifacts.independent(state["contract"], state["admission"], task, obj,
+                                                  timeout=remaining()),
             state["revision"], wanted=exact.REPORTED, limit=args["limit"],
-            remaining=lambda: args["deadline"] - time.monotonic(), commit_each=True,
+            remaining=remaining, commit_each=True, state=state,
             final_wall=state["contract"]["budget"]["wall_seconds"],
         )
 
@@ -133,13 +147,19 @@ def finalize(root):
     with runtime._writer(root), runtime._connect(root, write=True) as db:
         state = runtime._read(db)
         if (state["contract"]["discovery_protocol"] != 6 or "exact_timing" not in state
-                or state["phase"] not in runtime.TERMINAL or state["phase"] == "interrupted"
-                or state.get("exact_final") == "settled"):
+                or state["phase"] not in runtime.TERMINAL):
+            return
+        if state["phase"] == "interrupted":
+            exact.reconcile(state, db)
+            runtime._save(db, state)
+            return
+        if state.get("exact_final") == "settled":
             return
         started = time.monotonic()
         until = started + (state["started"] + state["contract"]["budget"]["wall_seconds"] - time.time())
-        status = exact.summary(db, exact.REPORTED)
-        count = exact.reserve(state["contract"]["budget"]["wall_seconds"], exact.slowest(state, db))[1]
+        exact.reconcile(state, db)
+        status = state["exact"]
+        count = exact.reserve(state["contract"]["budget"]["wall_seconds"], exact.estimate_seconds(state, db))[1]
         limit = exact.CHECKS_AT_REPORT if count is None else count
         if status["owed"] and limit and time.monotonic() < until and not state.get("exact_final"):
             state.update(exact_final="started", exact=status)
@@ -156,17 +176,19 @@ def finalize(root):
                         if not reply["ok"]:
                             state["exact_error"] = reply["detail"]
             except (OSError, RuntimeError) as exc:
+                if isinstance(exc, WorkerExit):
+                    cpu = exc.cpu
                 # A worker lost before settlement leaves its unfinished design unchecked.
                 state["exact_error"] = str(exc)
             db.execute("INSERT INTO charges VALUES(?,?,?,?,?)",
                        ("report", "exact", time.monotonic() - started, cpu, 0))
         exact.refresh(state, db)
-        state.update(exact=exact.summary(db, exact.REPORTED), refuted_keys=exact.refuted_keys(db),
-                     exact_final="settled", ended=time.time())
+        exact.reconcile(state, db)
+        state.update(exact_final="settled", ended=time.time())
         runtime._save(db, state)
 
 
-def _settle(root, args, wall, cpu, limit):
+def _settle(root, args, wall, cpu, limit, *, expired=True):
     # A different process may have advanced during setup. Never wait beyond
     # the deadline for it or reconcile its reservation under this identity.
     with (root / "discovery.lock").open("a+b") as lock:
@@ -187,6 +209,10 @@ def _settle(root, args, wall, cpu, limit):
                     and json.loads(settled[0]).get("invocation_id")
                     == args["invocation"]
                 ):
+                    outstanding = s.get("ordinary_check", {})
+                    if (s["revision"] == args["revision"] + 1
+                            and outstanding.get("invocation_id") == args["invocation"]):
+                        runtime.reconcile_ordinary(db, s, wall, cpu, expired=expired)
                     return runtime.inspect(root)
                 raise ValueError("stale campaign revision")
             pending = s["pending"]
@@ -211,6 +237,9 @@ def _settle(root, args, wall, cpu, limit):
                 revision=s["revision"] + 1,
                 cpu_complete=False,
             )
+            if pending and pending.get("confirmed_stop"):
+                result["reason"] = pending["confirmed_stop"]
+                s.update(phase="target_reached", stop_reason=result["reason"])
             s["results"][stage] = result
             if stage == "pilot":
                 p = s["profile"]
@@ -295,12 +324,23 @@ def advance(root, action, settings, revision):
     with tempfile.TemporaryDirectory() as work:
         packet = Path(work) / "worker.json"
         packet.write_bytes(encoded(args))
-        expired, cpu = _supervise(packet, started + seconds)
+        try:
+            expired, cpu = _supervise(packet, started + seconds)
+        except WorkerExit as error:
+            with runtime._connect(root) as db:
+                current = runtime._read(db)
+            if current.get("ordinary_check", {}).get("invocation_id") != args["invocation"]:
+                raise
+            return finish(_settle(root, args, time.monotonic() - started, error.cpu, seconds, expired=False))
         elapsed = time.monotonic() - started
         if expired:
             return finish(_settle(root, args, elapsed, cpu, seconds))
         response = json.loads(packet.with_suffix(".result").read_bytes())
         if not response["ok"]:
+            with runtime._connect(root) as db:
+                current = runtime._read(db)
+            if current.get("ordinary_check", {}).get("invocation_id") == args["invocation"]:
+                _settle(root, args, elapsed, cpu, seconds, expired=False)
             error = ValueError if response["error"] == "ValueError" else RuntimeError
             raise error(response["detail"])
     return finish(runtime.inspect(root))

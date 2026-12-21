@@ -1201,7 +1201,7 @@ Response
 
 **Parent selection.** By default each group takes the parent with the highest priority: its best child's reward (its own before the first visit) plus a bonus that shrinks with its visits. Counts restart at every call. A contract with `parent_selection: "lineage-puct-v1"` changes four things: a visit also counts for every ancestor; within an iteration a parent, its ancestors and its descendants are chosen once; each group adds its two best new children; and a state that is not a launch design stays only while it is among the 1,000 best of the whole archive. Counts then persist across `live` calls. The setting is the mathematician's, not yours.
 
-**Fast reward.** A problem may declare that its verifier is a fast, cautious reward and that the exact value comes from its checker. The search then runs on the fast reward. After every action the backend runs the exact check on the best designs, and `exact` in the campaign state shows the best confirmed design with both values, how many designs were refuted and whether a check is still owed. Report the best confirmed design and its exact value, and say how many were refuted. A refuted design is never a result and is not used as a parent again.
+**Fast reward.** If declared, the verifier supplies a cautious reward for search. The backend checks public target candidates independently. When time permits, it checks leading designs after completed actions and once at the end within the reserve. A timeout leaves the check pending. Read `exact` for the highest checked score among confirmed designs and its fast reward. Report both, the number refuted and whether any checks remain owed. Refuted designs cannot be results or future parents.
 
 **Samplers.** Discrete objects: categorical flow with Euler jumps. Continuous objects: midpoint CFM, or Euler PCFM when constraints must hold along the path. At least 64 integration steps. For categorical designs, the default `bernoulli` law selects each site independently with probability equal to the radius. The `exact-count` law selects exactly \(k\) sites uniformly without replacement, as described in B6. Its effective radius is \(k/n\), where \(n\) is the number of sites. A selected site may retain its original symbol.
 
@@ -1228,7 +1228,7 @@ The interpreter validates this single scalar edit with a bound of 10 work units.
 ```
 <!-- /generated -->
 
-**Verifier and checker.** The verifier is the contract's exact scorer. An independent checker verifies the target before the host stores a certificate. `read_certificate` returns the signed-contract digest check and recorded agreement. The operator can replay the object with `verify`. Read both before you spend; never edit them.
+**Verifier and checker.** The contract defines the verifier. A public target certificate requires the verifier to reach the target and the independent checker to confirm validity and class. The scores must agree unless a fast reward is declared, in which case the checked score must be at least as high. Report numerical values as computed, never as exact. `read_certificate` checks the contract digest and recorded agreement. The operator can replay the object with `verify`. Read both implementations before spending the budget. Never edit them.
 
 ## B12. Reading the evidence
 
