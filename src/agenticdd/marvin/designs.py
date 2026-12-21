@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -14,12 +15,12 @@ import uuid
 import numpy as np
 
 from agenticdd.contract import encoded, digest, score_value, seed_for
-from agenticdd.core import artifacts, deadline, exact, ledger, runtime
+from agenticdd.core import artifacts, certificates, deadline, exact, ledger, runtime
 from agenticdd.marvin.lifecycle import corruption_setting, local_move_setting
 from agenticdd.marvin.tools import _page, _private_keys, _rows_page, _text, public_certificate, public_rows, record
 
 
-def _worker_result(root, obj, proposed, until=math.inf):
+def _worker_result(root, obj, proposed, until=math.inf, *, defer_fast=False):
     """No campaign writes in the child. Failed or killed verifiers cannot partially admit a design."""
     with runtime._connect(root) as db:
         state = runtime._read(db)
@@ -63,6 +64,7 @@ def _worker_result(root, obj, proposed, until=math.inf):
             ],
         )
         check = evidence = None
+        deferred = False
         fitted = False
         if (
             proposed
@@ -87,23 +89,31 @@ def _worker_result(root, obj, proposed, until=math.inf):
                 if exact.enabled(task, state["contract"]["discovery_protocol"]):
                     if sealed or exact.known(db, row["key"]) == "refuted":
                         return dict(row=row, public=result, independent=None, raw=raw)
-                    if time.monotonic() >= until:
-                        raise TimeoutError("proposal verification deadline reached")
-                    check, outcome, why, seconds = exact.evaluate(dict(row, object=obj), replay)
-                    evidence = dict(outcome=outcome, reason=why, seconds=seconds)
-                    if outcome != "confirmed" and why != "lower":
-                        check = None
+                    if defer_fast:
+                        deferred = True
+                    else:
+                        if time.monotonic() >= until:
+                            raise TimeoutError("proposal verification deadline reached")
+                        check, outcome, why, seconds = exact.evaluate(dict(row, object=obj), replay)
+                        evidence = dict(outcome=outcome, reason=why, seconds=seconds)
+                        if outcome != "confirmed" and why != "lower":
+                            check = None
                 else:
                     check = replay(obj)
                     if check != {k: row[k] for k in ("valid", "key", "score")}:
                         raise ValueError("independent target replay disagrees")
-                if any(
+                if state["contract"]["discovery_protocol"] == 6:
+                    from agenticdd.core import flow
+
+                    fitted = any(r["key"] == row["key"] for r in flow.active_corpus(state) or ())
+                elif any(
                     state["results"].get(k, {}).get("corpus") for k in ("fit", "refit")
                 ):
                     from agenticdd.core import flow
 
                     fitted = any(r["key"] == row["key"] for r in flow._corpus(state))
         return dict(
+            **({"deferred": True} if deferred else {}),
             **({"evidence": evidence} if evidence else {}),
             row=row, public=result, independent=check, raw=raw, in_fitted_corpus=fitted
         )
@@ -113,18 +123,59 @@ def _worker(packet, notify_fd):
     os.set_inheritable(notify_fd, False)
     args = json.loads(packet.read_bytes())
     try:
-        answer = {
-            "result": _worker_result(
-                Path(args["root"]), args["object"], args["proposed"], args.get("deadline", math.inf)
-            )
-        }
+        if args.get("direct_replay"):
+            import signal
+            import threading
+
+            # This dedicated worker is its own process-group leader. A lost
+            # writer must not leave the independent checker running unattended.
+            def guard():
+                while os.getppid() == args["writer"] and time.monotonic() < args["deadline"]:
+                    time.sleep(.05)
+                if os.getpgrp() == os.getpid():
+                    os.killpg(os.getpid(), signal.SIGKILL)
+
+            threading.Thread(target=guard, daemon=True).start()
+            with runtime._connect(args["root"]) as db:
+                state = runtime._read(db)
+            task = runtime._task(state)
+            left = args["deadline"] - time.monotonic()
+            answer = {"result": artifacts.independent(
+                state["contract"], state["admission"], task, args["object"], timeout=left)}
+        else:
+            answer = {
+                "result": _worker_result(
+                    Path(args["root"]), args["object"], args["proposed"], args.get("deadline", math.inf),
+                    defer_fast=True,
+                )
+            }
+    except subprocess.TimeoutExpired:
+        answer = {"timeout": True}
     except Exception as exc:
         answer = {"error": str(exc)}
     packet.with_suffix(".result").write_bytes(encoded(answer))
     os.write(notify_fd, b"1")
 
 
-def _propose(db, state, verified, obj, reason, source):
+def _direct_replay(root, design, remaining):
+    until = time.monotonic() + remaining()
+    with tempfile.TemporaryDirectory() as work:
+        packet = Path(work) / "direct-check.json"
+        packet.write_bytes(encoded(dict(root=root, object=design, direct_replay=True,
+                                        deadline=until, writer=os.getpid())))
+        try:
+            expired, _ = deadline._supervise(packet, until, worker_module=__name__)
+        except deadline.WorkerExit as error:
+            raise subprocess.TimeoutExpired("proposal replay", 0) from error
+        reply = {} if expired else json.loads(packet.with_suffix(".result").read_bytes())
+        if expired or reply.get("timeout"):
+            raise subprocess.TimeoutExpired("proposal replay", 0)
+        if "error" in reply:
+            raise ValueError(reply["error"])
+        return reply["result"]
+
+
+def _propose(db, state, verified, obj, reason, source, *, remaining=None):
     row, result = verified["row"], verified["public"]
     result.update(added=False, staged=False)
     if not row["valid"]:
@@ -203,7 +254,7 @@ def _propose(db, state, verified, obj, reason, source):
         result["exact"] = exact.public_summary(state["exact"])
         if evidence["outcome"] != "confirmed":
             return
-    if verified.get("independent") is not None:
+    if verified.get("independent") is not None or verified.get("deferred"):
         prior = state.get("prior", [])
         in_prior = any(r == obj or r.get("key") == key for r in prior)
         if not in_prior and any("key" not in r for r in prior):
@@ -227,7 +278,7 @@ def _propose(db, state, verified, obj, reason, source):
             change=None,
             occurrence=oid,
             independent=verified["independent"],
-            **({"fast_reward": True} if evidence else {}),
+            **({"fast_reward": True} if evidence or verified.get("deferred") else {}),
             novelty={
                 "in_prior": in_prior,
                 "in_fitted_corpus": verified["in_fitted_corpus"],
@@ -236,11 +287,32 @@ def _propose(db, state, verified, obj, reason, source):
             codec=state["codec"],
             contract_sha256=digest(state["contract"]),
         )
-        db.execute(
-            "INSERT INTO certificates(objkey,packet) VALUES(?,?)", (key, encoded(cert))
-        )
+        if oid is None and state["contract"]["discovery_protocol"] == 6:
+            ledger.record_direct(db, cert)
+        if verified.get("deferred"):
+            cert.pop("independent")
+            if any(item["key"] == key for item in certificates.pending(db)):
+                return
+            certificates.defer(db, cert)
+            state.setdefault("exact_timing", exact.timing(state["contract"]))
+            runtime._save(db, state)
+
+            def replay(design):
+                return _direct_replay(state["root"], design, remaining)
+
+            success = certificates.attempt(db, state, cert, replay, remaining)
+            state["exact"] = exact.summary(db)
+            result["exact"] = exact.public_summary(state["exact"])
+            if success and state["mode"] == "discovery":
+                state.update(phase="target_reached", stop_reason="target proposed by Marvin", ended=time.time())
+            exact.refresh(state, db)
+            if not success:
+                return
+            cert = json.loads(db.execute("SELECT packet FROM certificates WHERE objkey=?", (key,)).fetchone()[0])
+        else:
+            db.execute("INSERT INTO certificates(objkey,packet) VALUES(?,?)", (key, encoded(cert)))
         result["certificate"] = public_certificate(cert)
-        if state["mode"] == "discovery" and state["phase"] != "budget_review":
+        if state["mode"] == "discovery":
             state.update(
                 phase="target_reached",
                 stop_reason="target proposed by Marvin",
@@ -312,15 +384,13 @@ def _design(root, obj, reason, source):
             if proposed:
                 # The outer transaction includes the charge, event and session update.
                 db.execute("BEGIN")
-                db.execute("SAVEPOINT admit_design")
                 try:
-                    _propose(db, state, verified, obj, reason, source)
+                    _propose(db, state, verified, obj, reason, source,
+                             remaining=lambda: started + allowed - time.monotonic())
                 except BaseException:
-                    db.execute("ROLLBACK TO admit_design")
+                    db.rollback()
                     state = runtime._read(db)
                     raise
-                finally:
-                    db.execute("RELEASE admit_design")
         except Exception as exc:
             error = exc
             result = dict(complete=False, reason=str(exc))

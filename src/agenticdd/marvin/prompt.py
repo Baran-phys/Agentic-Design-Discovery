@@ -179,6 +179,7 @@ def bounded(value, limit=2000):
             "live_iterations",
             "measured_seconds",
             "public_certificate_count",
+            "report_warning",
             "fast_numerical",
             "final_check_capacity",
             "pause",

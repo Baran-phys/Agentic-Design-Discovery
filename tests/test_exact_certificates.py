@@ -90,7 +90,7 @@ def test_reporting_distinguishes_computed_values_from_fast_distribution(tmp_path
     with runtime._connect(tmp_path, write=True) as db:
         state = runtime._read(db)
         state.update(exact=dict(best=best, confirmed=int(bool(best)), refuted=1, owed=True), reward_display=display)
-        db.execute("INSERT INTO certificates(objkey,packet) VALUES('a',?)", (json.dumps(dict(score=20)),))
+        db.execute("INSERT INTO certificates(objkey,packet) VALUES('a',?)", (json.dumps(dict(score=20, key="a", stage="propose_design", occurrence=None)),))
         monkeypatch.setattr(figures, "_display", lambda s: display)
         class Done(Exception):
             pass
@@ -142,7 +142,7 @@ def test_checker_sees_the_certificate_object_even_if_verifier_normalizes(tmp_pat
             return dict(original(*args), object={"normalized": True})
 
         seen = []
-        def check(c, record, task, design):
+        def check(c, record, task, design, **kwargs):
             seen.append(design)
             return {"valid": False}
 
@@ -190,7 +190,7 @@ def test_declared_numerical_status_overrides_plain_display_label(tmp_path, monke
 
 
 
-def test_slow_first_proposal_records_confirmation_but_stops_for_budget_review(tmp_path, monkeypatch):
+def test_slow_first_proposal_records_confirmation_and_stops_for_target(tmp_path, monkeypatch):
     def higher(row):
         return dict(valid=True, key=row["key"], score=row["score"] + 1)
 
@@ -203,7 +203,7 @@ def test_slow_first_proposal_records_confirmation_but_stops_for_budget_review(tm
         state = runtime._read(db)
         designs._propose(db, state, proposal, obj, "test", "pattern")
         assert state["exact"]["confirmed"] == 1
-        assert state["phase"] == "budget_review" and "fewer than 5" in state["stop_reason"]
+        assert state["phase"] == "target_reached" and state["stop_reason"] == "target proposed by Marvin"
 
 
 
@@ -217,7 +217,7 @@ def test_terminal_proposal_returns_settled_confirmation_status(tmp_path, monkeyp
             _, _, _, row = runtime._verify_proposal(task, task.prior(seed), seed, runtime._read(db))
             assert row["valid"]
             ledger.append(db, dict(row, stage="prior", recipe="r", origin={}, sealed=False), batch_start=True)
-    def check(c, record, task, obj):
+    def check(c, record, task, obj, **kwargs):
         if obj != {"matrix": MATRIX}:
             return {"valid": False}
         row = task.verify(obj)
@@ -236,3 +236,105 @@ def test_terminal_proposal_returns_settled_confirmation_status(tmp_path, monkeyp
     result = designs.propose_design(tmp_path, {"matrix": MATRIX}, "test", "pattern")
     assert result["exact"] == exact.public_summary(runtime.inspect(tmp_path)["exact"])
     assert result["exact"]["refuted"] == 8
+
+@pytest.mark.parametrize("route", ["draw", "proposal"])
+def test_final_pass_completes_pending_target_certificate(tmp_path, monkeypatch, route):
+    from agenticdd.core import deadline, exact
+    from test_exact_deadlines import create, inline_worker
+    state = create(tmp_path, monkeypatch, seconds=60)
+    obj = {"matrix": MATRIX}
+    with runtime._connect(tmp_path, write=True) as db:
+        task = runtime._task(state)
+        if route == "draw":
+            draw = runtime._observer(db, state, task, "acquire", "root", lambda: .001)
+            draw(task.encode(obj), 0, stage="acquire")
+        else:
+            state["results"]["acquire"] = dict(training=[], elite_threshold=321)
+            packet = designs._worker_result(tmp_path, obj, True, defer_fast=True)
+            designs._propose(db, state, packet, obj, "fixture", "pattern", remaining=lambda: .001)
+        assert not db.execute("SELECT 1 FROM certificates").fetchone()
+        state.update(phase="budget_review", stop_reason="hard_wall_deadline")
+        runtime._save(db, state)
+        assert exact.summary(db, exact.REPORTED)["owed"]
+    monkeypatch.setattr(deadline, "_supervise", inline_worker)
+    deadline.finalize(tmp_path)
+    deadline.finalize(tmp_path)
+    got = runtime.inspect(tmp_path)
+    assert got["stop_reason"] == "hard_wall_deadline"
+    assert got["public_certificate_count"] == 1
+    assert got["exact"]["confirmed"] == 1 and not got["exact"]["owed"]
+    assert tools.read_certificate(tmp_path, 0)["checked_score"] == 320
+    assert runtime.verify(tmp_path, 0)["verified"]
+    assert got["public_certificates"][0]["object"] == obj
+
+
+def test_known_short_allowance_never_starts_an_ordinary_check(tmp_path, monkeypatch):
+    from agenticdd.core import exact
+    from test_exact_deadlines import create, seed_rows
+    state = create(tmp_path, monkeypatch, seconds=60)
+    seed_rows(tmp_path)
+    with runtime._connect(tmp_path, write=True) as db:
+        summary = exact.sweep(db, lambda _: pytest.fail("insufficient allowance"), 1,
+                              remaining=lambda: 59.9, state=state)
+    assert summary["owed"] and summary["checked"] == 0
+
+
+
+def test_deferred_claim_survives_timeout_and_is_rechecked_for_privacy(tmp_path, monkeypatch):
+    import subprocess
+    from agenticdd.core import exact
+    from test_exact_deadlines import create
+    state = create(tmp_path, monkeypatch)
+    with runtime._connect(tmp_path, write=True) as db:
+        task = runtime._task(state)
+        def timeout(obj):
+            raise subprocess.TimeoutExpired("synthetic replay", 1)
+        observe = runtime._observer(db, state, task, "acquire", "root", lambda: 10, timeout)
+        row = observe(task.encode({"matrix": MATRIX}), 0, stage="acquire")
+        assert exact.known(db, row["key"]) is None and exact.summary(db)["owed"]
+        state["results"]["acquire"] = dict(holdout=[row])
+        runtime._save(db, state)
+        result = exact.sweep(db, lambda _: pytest.fail("private replay"), 1, state=state)
+        assert not result["owed"] and not result["checked"]
+        assert not db.execute("SELECT 1 FROM certificates").fetchone()
+
+
+def test_pending_target_precedes_already_confirmed_top_five(tmp_path, monkeypatch):
+    from agenticdd.core import exact, ledger
+    from test_exact_deadlines import create
+    state = create(tmp_path, monkeypatch)
+    with runtime._connect(tmp_path, write=True) as db:
+        task = runtime._task(state)
+        observe = runtime._observer(db, state, task, "acquire", "root", lambda: .001)
+        observe(task.encode({"matrix": MATRIX}), 0, stage="acquire")
+        for i in range(5):
+            item = dict(key=str(i), object=i, score=400+i, valid=True, sealed=False,
+                        stage="live", recipe="r/learned", origin={})
+            ledger.append(db, item, batch_start=True)
+            exact.record(db, item, item, "confirmed", None, .01, 1)
+        assert exact.summary(db, 5)["owed"]
+        result = exact.sweep(db, task.verify, 1, limit=1, wanted=5, state=state, final_wall=7200)
+        assert not result["owed"] and result["confirmed"] == 6
+        assert db.execute("SELECT COUNT(*) FROM certificates").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("boundary", ["INSERT ON certificates", "DELETE ON pending_targets"])
+def test_failed_settlement_never_commits_partial_verdict(tmp_path, monkeypatch, boundary):
+    import sqlite3
+    from agenticdd.core import certificates, exact
+    from test_exact_deadlines import create
+    state = create(tmp_path, monkeypatch)
+    with runtime._connect(tmp_path, write=True) as db:
+        task = runtime._task(state)
+        observe = runtime._observer(db, state, task, "acquire", "root", lambda: .001)
+        observe(task.encode({"matrix": MATRIX}), 0, stage="acquire")
+        claim, = certificates.pending(db)
+        db.execute(f"CREATE TRIGGER damage BEFORE {boundary} BEGIN SELECT RAISE(ABORT,'boundary'); END")
+        with pytest.raises(sqlite3.IntegrityError, match="boundary"):
+            certificates.settle(db, claim, exact.evaluate(claim, task.verify))
+        db.commit()  # The outer action must still be free to commit its interruption.
+        assert exact.known(db, claim["key"]) is None
+        assert certificates.pending(db) == [claim]
+        assert not db.execute("SELECT 1 FROM certificates").fetchone()
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='exact_durations'").fetchone():
+            assert not db.execute("SELECT 1 FROM exact_durations").fetchone()

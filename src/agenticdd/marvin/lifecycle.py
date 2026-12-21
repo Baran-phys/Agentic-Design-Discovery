@@ -278,7 +278,7 @@ def budget(s, db, action, cfg, wall_left):
         if version(s) and "exact_timing" in s:
             from agenticdd.core import exact
 
-            wall_left -= exact.reserve(total, exact.slowest(s, db))[0]
+            wall_left -= exact.reserve(total, exact.estimate_seconds(s, db))[0]
     if not s.get("post_opened") and action not in ("capture", "capture_verdict", "report", "enumerate"):
         wall_left -= max(
             0, total * policy["capture_share"] - spent_in(db, ("capture",))

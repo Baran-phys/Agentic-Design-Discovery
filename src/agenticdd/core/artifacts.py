@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -124,13 +125,25 @@ def qualification_checker(resources, contract, record, task):
     return lambda obj: independent(contract, record, task, obj)
 
 
-def independent(c, record, task, obj):
+def independent(c, record, task, obj, *, timeout=None):
+    if timeout is not None and timeout <= 0:
+        raise subprocess.TimeoutExpired("independent replay", timeout)
     if record:
-        # An exact check that is run only on a few designs may be slow: no time limit for it.
         return admission.independent_replay(
             c["design_type"], record["installation"], [obj],
-            timeout=None if exact.enabled(task, c.get("discovery_protocol")) else 60,
+            timeout=timeout if exact.enabled(task, c.get("discovery_protocol")) else 60,
         )[0]
+    if timeout is not None:
+        # Keep the checker in the supervised process group. run kills and
+        # reaps this child on timeout, including during interpreter startup.
+        command = [sys.executable, "-c",
+                   "import sys, json; sys.path.insert(0,sys.argv[1]); "
+                   "from agenticdd.core.artifacts import independent,resolve; "
+                   "c,obj=json.load(sys.stdin); print(json.dumps(independent(c,None,resolve(c),obj)))",
+                   str(Path(__file__).resolve().parents[2])]
+        done = subprocess.run(command, input=encoded([c, obj]), capture_output=True,
+                              timeout=timeout, check=True)
+        return json.loads(done.stdout)
     from importlib.metadata import entry_points
 
     entries = entry_points().select(group=admission.CHECKERS, name=task.name)

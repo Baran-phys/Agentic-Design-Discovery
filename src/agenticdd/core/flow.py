@@ -102,6 +102,11 @@ def _fit(state):
     )
 
 
+def active_corpus(state):
+    """Optional protocol 6 reads follow the last successful checkpoint."""
+    return _corpus(state) if _fit(state).get("corpus") else None
+
+
 def _corpus(state):
     ref = _fit(state)["corpus"]
     path = Path(state["root"]) / "fit-corpora" / ref

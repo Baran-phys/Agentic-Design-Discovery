@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import contextmanager
 from fractions import Fraction
 
-from agenticdd.contract import encoded, score_value
+from agenticdd.contract import digest, encoded, score_value
 from agenticdd.core.capture import wire
 
 
@@ -74,9 +74,81 @@ class IneligibleCertificate(ValueError):
         super().__init__("ineligible certificate in protocol 6 ledger")
 
 
+def _identity(packet):
+    return digest({k: v for k, v in packet.items() if k != "independent"})
+
+
+def record_direct(db, packet):
+    """Bind the submitted object to the public prefix without adding a training row."""
+    db.execute("CREATE TABLE IF NOT EXISTS direct_origins (objkey TEXT PRIMARY KEY, "
+               "prefix INTEGER NOT NULL, identity TEXT NOT NULL)")
+    db.execute("INSERT OR IGNORE INTO direct_origins SELECT ?,COALESCE(MAX(id),0),? FROM occurrences",
+               (packet["key"], _identity(packet)))
+
+
+def direct_origin(db, key, packet=None):
+    try:
+        return _direct_origin(db, key, packet)
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        # Missing or contradictory legacy evidence cannot establish public ownership.
+        return False
+
+
+def _direct_origin(db, key, packet):
+    """Only a provably earlier direct submission can precede a private first draw."""
+    if packet is None:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='certificates'").fetchone():
+            return False
+        stored = db.execute("SELECT packet FROM main.certificates WHERE objkey=?", (key,)).fetchone()
+        if not stored:
+            return False
+        try:
+            packet = json.loads(stored[0])
+        except (ValueError, TypeError):
+            return False
+    if (not isinstance(packet, dict) or packet.get("key") != key or packet.get("stage") != "propose_design"
+            or packet.get("occurrence", False) is not None or packet.get("design_origin") != "marvin"
+            or packet.get("recipe") != "direct" or packet.get("object") != packet.get("raw_object")
+            or packet.get("raw_valid") is not True):
+        return False
+    owner = db.execute(
+        "SELECT c.row_id, json_extract(o.row_json,'$.origin.block_revision') "
+        "FROM classes c JOIN occurrences o ON o.id=c.row_id WHERE c.key=? AND c.sealed=1 AND o.sealed=1 "
+        "AND json_extract(o.row_json,'$.key')=c.key AND json_extract(o.row_json,'$.valid')=1",
+        (key,)).fetchone()
+    if not owner:
+        return False
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='direct_origins'").fetchone():
+        proof = db.execute("SELECT prefix,identity FROM direct_origins WHERE objkey=?", (key,)).fetchone()
+        if proof:
+            return proof[0] < owner[0] and proof[1] == _identity(packet)
+    # Older ledgers have no prefix receipt. Require corroborating chronology and
+    # a matching successful proposal event, including its recorded reward.
+    rev = packet.get("revision")
+    if type(rev) is not int or type(owner[1]) is not int or not 0 < rev < owner[1]:
+        return False
+    event = db.execute("SELECT packet FROM events WHERE revision=?", (rev,)).fetchone()
+    if not event:
+        return False
+    state = json.loads(db.execute("SELECT state FROM session WHERE id=1").fetchone()[0])
+    action = json.loads(event[0])
+    result = action.get("result", {})
+    origin = packet.get("origin", {})
+    check = packet.get("independent") or {}
+    return (key in state.get("marvin_submitted_keys", ()) and rev <= state["revision"]
+            and action.get("action") == "propose_design" and action.get("revision") == rev
+            and result.get("valid") is True and result.get("added") is False and result.get("staged") is False
+            and result.get("reason") in ("below the elite threshold", "marvin training fraction would exceed the cap")
+            and result.get("source") == origin.get("source") and result.get("evaluation_reason") == origin.get("reason")
+            and list(result.get("rewards", {}).values()) == [packet.get("score")]
+            and packet.get("contract_sha256") == digest(state["contract"])
+            and check.get("valid") is True and check.get("key") == key
+            and score_value(check["score"]) >= score_value(packet["score"]) >= score_value(state["contract"]["target"]))
+
+
 def require_public_key(db, key, private):
     owner = db.execute("SELECT sealed FROM classes WHERE key=?", (key,)).fetchone()
-    if key in private or (owner and owner[0]):
+    if key in private or (owner and owner[0] and not direct_origin(db, key)):
         raise IneligibleCertificate()
     return owner
 

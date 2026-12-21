@@ -18,7 +18,7 @@ def start(root, monkeypatch, fast=True, refute=lambda key, score: False):
         monkeypatch.setattr(task_class, "fast_reward", True, raising=False)
     calls = []
 
-    def independent(contract, record, task, obj):
+    def independent(contract, record, task, obj, **kwargs):
         row = task.verify(obj)
         calls.append(row["key"])
         if refute(row["key"], row["score"]):
@@ -99,7 +99,7 @@ def observer(root, monkeypatch, check, mode="qualification"):
         state = runtime._read(db)
         task = runtime._task(state)
         monkeypatch.setattr(type(task), "fast_reward", True, raising=False)
-        monkeypatch.setattr(artifacts, "independent", lambda c, r, t, obj: check(t.verify(obj)))
+        monkeypatch.setattr(artifacts, "independent", lambda c, r, t, obj, **kwargs: check(t.verify(obj)))
         yield db, runtime._observer(db, state, task, "acquire", "fixture", lambda: 1.0), task
 
 
@@ -260,6 +260,9 @@ def test_a_target_refuted_during_live_is_ineligible_in_the_same_call(tmp_path, m
     with runtime._connect(tmp_path, write=True, create=True) as db:
         ledger.initialize(db)
         db.execute("CREATE TABLE certificates(id INTEGER PRIMARY KEY, objkey TEXT, packet TEXT)")
+        db.execute("CREATE TABLE session(id INTEGER PRIMARY KEY, state BLOB)")
+        state["campaign"] = "synthetic"
+        runtime._save(db, state)
         observe = runtime._observer(db, state, task, "live", "test", lambda: 100,
                                     lambda obj: dict(valid=True, key=task.verify(obj)["key"], score=sum(child)-1))
         posttraining.run("live", state, task, cfg, observe, lambda: 100, 123)
@@ -308,3 +311,35 @@ def test_committed_refutation_outlives_interrupted_state(tmp_path, monkeypatch):
     monkeypatch.setattr(posttraining, "run", resume)
     advance("live", iterations=1)
     assert row["key"] not in parents(tmp_path)
+
+def test_interrupted_action_rebuilds_owed_without_checks(tmp_path, monkeypatch):
+    from agenticdd.core import deadline
+    from test_exact_deadlines import create
+    from agenticdd.marvin import figures
+    original = figures.ensure
+    state = create(tmp_path, monkeypatch)
+    monkeypatch.setattr(figures, "ensure", original)
+    with runtime._connect(tmp_path, write=True) as db:
+        state["prior"] = [{"matrix": MATRIX}, {}]
+        state["contract"]["target"] = 999
+        state["exact"] = exact.summary(db)
+        runtime._save(db, state)
+    monkeypatch.setattr(artifacts, "independent", lambda *a, **kw: pytest.fail("unexpected check"))
+    with pytest.raises(KeyError, match="matrix"):
+        runtime.advance(tmp_path, "prior", {}, 0)
+    saved = read(tmp_path)
+    assert saved["phase"] == "interrupted" and saved["exact"]["owed"]
+    with runtime._connect(tmp_path, write=True) as db:
+        saved["exact"]["owed"] = False  # Simulate the cached summary of an older version.
+        runtime._save(db, saved)
+        charges = list(db.execute("SELECT * FROM charges"))
+    assert runtime.inspect(tmp_path)["exact"]["owed"]
+    deadline.finalize(tmp_path)
+    messages = []
+    session.turn_open(tmp_path / "session", {}, [], lambda *a, **k: messages.append(k["content"]), "active")
+    assert '"owed": true' in messages[-1]
+    with runtime._connect(tmp_path) as db:
+        assert list(db.execute("SELECT * FROM charges")) == charges
+        assert "exact_final" not in runtime._read(db)
+    resumed = runtime.recover(tmp_path, saved["revision"])
+    assert resumed["phase"] == "prior" and resumed["exact"]["owed"]

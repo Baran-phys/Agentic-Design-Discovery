@@ -99,6 +99,7 @@ def read_certificate(root, index):
     if type(index) is not int or index < 0:
         raise ValueError("unknown certificate")
     with runtime._connect(root) as db:
+        db.execute("BEGIN")
         item = db.execute(
             "SELECT packet,objkey FROM certificates ORDER BY id LIMIT 1 OFFSET ?", (index,)
         ).fetchone()

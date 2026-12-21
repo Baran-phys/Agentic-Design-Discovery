@@ -39,7 +39,7 @@ def seed_rows(root):
             ledger.append(db, row, batch_start=True)
 
 
-def answer(c, record, task, obj):
+def answer(c, record, task, obj, **kwargs):
     return dict(valid=True, key=str(obj), score=obj + 1)
 
 
@@ -76,7 +76,7 @@ def test_continuing_live_uses_only_the_ordinary_pass(tmp_path, monkeypatch):
     with runtime._connect(tmp_path, write=True) as db:
         db.execute("DELETE FROM exact_checks")
     rejected = []
-    def invalid(*args):
+    def invalid(*args, **kwargs):
         rejected.append(1)
         return {"valid": False}
     monkeypatch.setattr(artifacts, "independent", invalid)
@@ -91,7 +91,7 @@ def family(monkeypatch, seconds):
     monkeypatch.setattr(contract_new, "_check", lambda c: None)
 
 
-@pytest.mark.parametrize("seconds,added,capacity", [(1, 32, 16), (60, 720, 6)])
+@pytest.mark.parametrize("seconds,added,capacity", [(1, 32, 16), (60, 720, 6), (72, 720, 5)])
 def test_reserve_and_capacity_in_contract_brief_allowance_and_pilot(tmp_path, monkeypatch, seconds, added, capacity):
     family(monkeypatch, seconds)
     path = tmp_path / "contract.json"
@@ -128,7 +128,7 @@ def test_later_measurement_increases_following_allowances_reserve(tmp_path, monk
         exact.record(db, row, dict(valid=True, score=4), "confirmed", None, 2, 1)
         assert before - lifecycle.budget(state, db, "live", {}, 7200) == 32
         exact.record(db, row, dict(valid=True, score=4), "confirmed", None, .5, 2)
-        assert before - lifecycle.budget(state, db, "live", {}, 7200) == 32
+        assert before - lifecycle.budget(state, db, "live", {}, 7200) == 8
 
 
 def test_undeclared_problem_does_not_spend_or_change_reserve(tmp_path, monkeypatch):
@@ -213,7 +213,7 @@ def test_final_pass_prices_new_timings_after_each_commit(tmp_path, monkeypatch, 
     state = create(tmp_path, monkeypatch, median)
     seed_rows(tmp_path)
     with runtime._connect(tmp_path, write=True) as db:
-        state.update(phase="budget_review", ended=time.time())
+        state.update(phase="budget_review", ended=time.time(), stop_reason="hard_wall_deadline")
         runtime._save(db, state)
     monkeypatch.setattr(deadline, "_supervise", inline_worker)
     monkeypatch.setattr(exact, "evaluate", lambda row, replay: (None, "refuted", "invalid", measured))
@@ -222,8 +222,7 @@ def test_final_pass_prices_new_timings_after_each_commit(tmp_path, monkeypatch, 
     assert state["exact"]["checked"] == limit and state["exact"]["owed"]
     assert state["exact_timing"]["seconds"] == measured
     assert state["exact_timing"]["capacity"] == limit
-    if limit < 5:
-        assert "fewer than 5" in state["stop_reason"]
+    assert state["stop_reason"] == "hard_wall_deadline"
 
 
 def test_partial_pilot_keeps_its_observed_rate_quote(tmp_path, monkeypatch):
@@ -280,9 +279,99 @@ def test_supervised_live_settlement_preserves_last_committed_draws(tmp_path, mon
 
 if __name__ == "__main__":
     import sys
-    def slow(c, record, task, obj):
+    def slow(c, record, task, obj, **kwargs):
         if obj != 7:
             time.sleep(60)
         return answer(c, record, task, obj)
     artifacts.independent = slow
     deadline.worker(Path(sys.argv[1]), int(sys.argv[2]))
+
+def test_runtime_create_refuses_four_checks_before_write(tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match="fewer than 5"):
+        create(tmp_path, monkeypatch, seconds=73)
+    assert not (tmp_path / runtime.DATABASE).exists()
+
+
+@pytest.mark.parametrize("phase", ["live", "target_reached", "budget_review", "interrupted", "qualified"])
+def test_late_outlier_preserves_phase(tmp_path, monkeypatch, phase):
+    state = create(tmp_path, monkeypatch, seconds=60)
+    state.update(phase=phase, stop_reason="original")
+    with runtime._connect(tmp_path, write=True) as db:
+        for i, seconds in enumerate([60, 60, 60, 60, 73]):
+            exact.record(db, dict(key=str(i), score=1), dict(score=2), "confirmed", None, seconds, i)
+        exact.refresh(state, db)
+        assert state["phase"] == phase and state["stop_reason"] == "original"
+        assert state["exact_timing"]["capacity"] == 6
+        for i in range(5, 10):
+            exact.record(db, dict(key=str(i), score=1), dict(score=2), "confirmed", None, 73, i)
+        exact.refresh(state, db)
+        assert state["phase"] == phase and state["stop_reason"] == "original"
+        assert state["exact_timing"]["capacity"] == 4
+
+
+def test_slow_confirmed_target_keeps_certificate_and_phase(tmp_path, monkeypatch):
+    from test_exact_campaign import MATRIX
+    state = create(tmp_path, monkeypatch, seconds=60)
+    with runtime._connect(tmp_path, write=True) as db:
+        task = runtime._task(state)
+        observe = runtime._observer(db, state, task, "acquire", "root", lambda: 200)
+        with pytest.raises(runtime.PublicTarget):
+            observe(task.encode({"matrix": MATRIX}), 0, stage="acquire")
+        state.update(phase="target_reached", stop_reason="certified_public_target")
+        row = task.verify({"matrix": MATRIX})
+        for i in (2, 3):
+            exact.record(db, row, row, "confirmed", None, 100, i)
+        runtime._save(db, state)
+    deadline.finalize(tmp_path)
+    got = runtime.inspect(tmp_path)
+    assert got["phase"] == "target_reached" and got["stop_reason"] == "certified_public_target"
+    assert got["public_certificate_count"] == 1 and got["final_check_capacity"] == 3
+
+
+
+def test_pilot_does_not_repeat_the_creation_threshold(tmp_path, monkeypatch):
+    s = create(tmp_path, monkeypatch, 60)
+    with runtime._connect(tmp_path, write=True) as db:
+        exact.record(db, dict(key="a", score=3), dict(valid=True, score=4), "confirmed", None, 1000, 1)
+        exact.refresh(s, db)
+    pilot = dict(median_fit_update_seconds=.001, median_verify_seconds=.001, median_sample_seconds=.001,
+                 median_nft_update_seconds=.001, calibration_id="test")
+    quote = numeric.pilot_price(s, pilot, 8, 2, .001, 1, 1, 1)
+    assert quote["reserve_seconds"] == 1020
+    assert quote["suggested_wall_seconds"] < 100000 and s["phase"] == "prior"
+
+
+def test_reduced_capacity_is_visible_in_report_and_summary(tmp_path, monkeypatch, capsys):
+    from agenticdd import agent_bridge
+    state = create(tmp_path, monkeypatch, seconds=60)
+    with runtime._connect(tmp_path, write=True) as db:
+        state.update(phase="budget_review", stop_reason="hard_wall_deadline")
+        exact.record(db, dict(key="a", score=3), dict(score=4), "confirmed", None, 73, 1)
+        runtime._save(db, state)
+    events = []
+    session.turn_open(tmp_path / "session", {}, [], lambda *a, **k: events.append(k["content"]), "active")
+    monkeypatch.setattr(agent_bridge, "_cli", lambda op, root:
+                        runtime.inspect(root) if op == "inspect" else {"status": "completed"})
+    monkeypatch.setattr(agent_bridge, "_next", lambda *a: None)
+    agent_bridge.summary(tmp_path)
+    for output in (events[-1], capsys.readouterr().out):
+        assert "4 final checks" in output
+
+
+@pytest.mark.parametrize("initial", [None, 1])
+@pytest.mark.parametrize("open_report", [True, False])
+def test_interrupted_timing_is_current_and_first_measurement_decided_at_resume(tmp_path, monkeypatch, initial, open_report):
+    state = create(tmp_path, monkeypatch, seconds=initial)
+    with runtime._connect(tmp_path, write=True) as db:
+        exact.record(db, dict(key="a", score=3), None, "refuted", "invalid", 80, 1)
+        state.update(phase="interrupted", revision=1, stop_reason="test interruption",
+                     interruption=dict(phase="prior", action="prior", revision=1))
+        runtime._save(db, state)
+    if open_report:
+        deadline.finalize(tmp_path)
+    got = runtime.inspect(tmp_path)
+    assert got["phase"] == "interrupted" and got["stop_reason"] == "test interruption"
+    assert got["final_check_capacity"] == 4 and got["exact"]["refuted"] == 1
+    resumed = runtime.recover(tmp_path, 1)
+    assert resumed["phase"] == ("budget_review" if initial is None else "prior")
+    assert resumed["final_check_capacity"] == 4

@@ -154,7 +154,16 @@ def test_historical_certificate_is_refused_before_replay_or_publication(
         tmp_path, reader, damage, monkeypatch):
     state = damaged_history(tmp_path, damage)
     monkeypatch.setattr(artifacts, "independent", lambda *a: pytest.fail("private replay"))
-    monkeypatch.setattr(figures, "write", lambda *a, **k: pytest.fail("private figure"))
+    if reader == "figure":
+        class Filtered(Exception):
+            pass
+        def filtered(path, series, **kw):
+            assert kw["best"] is None and not any(series.values())
+            raise Filtered
+        monkeypatch.setattr(figures, "write", filtered)
+        with runtime._connect(tmp_path, write=True) as db, pytest.raises(Filtered):
+            figures.generate(db, state)
+        return
     before = (tmp_path / runtime.DATABASE).read_bytes()
     if reader == "inspect":
         # Never include the private certificate or its cached best in a summary.
@@ -168,11 +177,8 @@ def test_historical_certificate_is_refused_before_replay_or_publication(
     with pytest.raises(ValueError, match="ineligible certificate"):
         if reader == "marvin":
             tools.read_certificate(tmp_path, 0)
-        elif reader == "operator":
-            runtime.verify(tmp_path, 0)
         else:
-            with runtime._connect(tmp_path, write=True) as db:
-                figures.generate(db, state)
+            runtime.verify(tmp_path, 0)
     assert (tmp_path / runtime.DATABASE).read_bytes() == before
 
 
@@ -227,10 +233,14 @@ def test_fast_figure_rejects_stale_cached_best(tmp_path, damage, monkeypatch):
     state = damaged_history(tmp_path, damage)
     key = runtime._task(state).verify({"matrix": MATRIX})["key"]
     state["exact"] = dict(best=dict(key=key, exact=321, fast=320))
-    monkeypatch.setattr(figures, "write", lambda *a, **k: pytest.fail("stale best"))
-    with runtime._connect(tmp_path, write=True) as db:
-        with pytest.raises(ValueError, match="ineligible certificate"):
-            figures.generate(db, state)
+    class Filtered(Exception):
+        pass
+    def inspect(folder, series, **kw):
+        assert kw["best"] is None
+        raise Filtered
+    monkeypatch.setattr(figures, "write", inspect)
+    with runtime._connect(tmp_path, write=True) as db, pytest.raises(Filtered):
+        figures.generate(db, state)
 
 
 def test_old_ineligible_certificate_cannot_terminate_discovery(tmp_path):
@@ -385,12 +395,11 @@ def test_cached_figures_do_not_republish_a_blocked_certificate(tmp_path, damage,
         runtime._save(db, state)
     if reader == "inspect":
         assert runtime.inspect(tmp_path)["report_figures"] is None
+    elif reader == "ensure":
+        receipt = figures.ensure(tmp_path)
+        assert receipt["directory"] != "stale-figures"
     else:
-        with pytest.raises(ValueError, match="ineligible certificate"):
-            if reader == "ensure":
-                figures.ensure(tmp_path)
-            else:
-                figures.history(tmp_path, 0, 10)
+        assert figures.history(tmp_path, 0, 10)["total"] == 0
 
 
 @pytest.mark.parametrize("damage", ["class", "private", "occurrence"])
@@ -432,7 +441,7 @@ def test_private_training_design_blocks_public_figure(tmp_path, monkeypatch, fit
         rows = [entry("private", 320)]
         state["results"]["acquire"] = {"training": [] if fitted else rows, "holdout": rows}
         if fitted:
-            state["results"]["fit"] = {"corpus": "fixture"}
+            state["results"]["fit"] = {"checkpoint": "active", "corpus": "fixture"}
             monkeypatch.setattr(flow, "_corpus", lambda state: rows)
         monkeypatch.setattr(figures, "write", lambda *a, **k: pytest.fail("private training legend"))
         with pytest.raises(ValueError, match="ineligible certificate"):
@@ -468,9 +477,9 @@ def test_unsafe_history_cannot_reuse_a_figure_directory_without_receipt(tmp_path
         runtime._save(db, state)
     directory = tmp_path / "figures" / f"revision-{state['revision']}"
     directory.mkdir(parents=True)
-    monkeypatch.setattr(figures, "write", lambda *a, **k: pytest.fail("stale revision"))
-    with pytest.raises(ValueError, match="ineligible certificate"):
-        figures.ensure(tmp_path)
+    receipt = figures.ensure(tmp_path)
+    assert tmp_path / receipt["directory"] != directory
+    assert not list(directory.iterdir())
 
 
 def test_inspection_withholds_a_private_training_legend_without_a_class(tmp_path):
@@ -492,7 +501,8 @@ def test_filtered_figure_set_stays_available_after_private_draw(tmp_path, monkey
         assert not series["chance"]
         folder.mkdir()
         for name in figures.NAMES:
-            (folder / f"{name}.csv").touch()
+            for ext in ("csv", "png", "pdf"):
+                (folder / f"{name}.{ext}").touch()
         return {}
 
     monkeypatch.setattr(figures, "write", write)
@@ -500,3 +510,98 @@ def test_filtered_figure_set_stays_available_after_private_draw(tmp_path, monkey
     assert figures.ensure(tmp_path) == receipt
     assert runtime.inspect(tmp_path)["report_figures"] == receipt
     assert figures.history(tmp_path, 0, 10)["total"] == 0
+
+@pytest.mark.parametrize("reason", ["threshold", "cap", "staged"])
+def test_direct_origin_survives_later_private_draw(tmp_path, reason):
+    with campaign(tmp_path) as (db, s, _, _):
+        if reason != "staged":
+            s["results"]["acquire"] = dict(training=[], elite_threshold=321 if reason == "threshold" else 319)
+        runtime._save(db, s)
+    obj = {"matrix": MATRIX}
+    proposal = designs._worker_result(tmp_path, obj, True)
+    with runtime._connect(tmp_path, write=True) as db:
+        s = runtime._read(db)
+        designs._propose(db, s, proposal, obj, "fixture", "pattern")
+        runtime._save(db, s)
+        assert not proposal["public"]["added"]
+        assert proposal["public"]["staged"] == (reason == "staged")
+        assert len(ledger.eligible(db)) == int(reason == "staged")
+    assert tools.read_certificate(tmp_path, 0)["score"] == 320
+    with runtime._connect(tmp_path, write=True) as db:
+        s = runtime._read(db)
+        t = runtime._task(s)
+        observe = runtime._observer(db, s, t, "acquire", "root", lambda: 5)
+        row = observe(t.encode(obj), 0, stage="acquire", sealed=True, origin={"split": "holdout"})
+        assert row["sealed"] and len(ledger.eligible(db)) == int(reason == "staged")
+    assert runtime.inspect(tmp_path)["public_certificate_count"] == 1
+    assert tools.read_certificate(tmp_path, 0)["origin"] == "marvin"
+    assert runtime.verify(tmp_path, 0)["verified"]
+    with runtime._connect(tmp_path, write=True) as db:
+        s["results"]["acquire"] = {"holdout": [{"key": row["key"]}]}
+        runtime._save(db, s)
+    assert runtime.inspect(tmp_path)["public_certificate_count"] == 0
+
+
+def test_direct_private_first_has_no_certificate(tmp_path):
+    with campaign(tmp_path) as (_, _, draw, _):
+        draw(True)
+    obj = {"matrix": MATRIX}
+    checked = designs._worker_result(tmp_path, obj, True)
+    with runtime._connect(tmp_path, write=True) as db:
+        designs._propose(db, runtime._read(db), checked, obj, "fixture", "pattern")
+    assert not checked["public"].get("certificate")
+    assert runtime.inspect(tmp_path)["public_certificate_count"] == 0
+
+@pytest.mark.parametrize("damage", ["none", "revision", "event", "score", "owner", "object", "duplicate", "check", "origin"])
+def test_legacy_direct_collision_needs_independent_chronology(tmp_path, damage):
+    obj = {"matrix": MATRIX}
+    with campaign(tmp_path) as (db, s, _, _):
+        s["results"]["acquire"] = dict(training=[], elite_threshold=321)
+        runtime._save(db, s)
+    verified = designs._worker_result(tmp_path, obj, True)
+    with runtime._connect(tmp_path, write=True) as db:
+        state = runtime._read(db)
+        designs._propose(db, state, verified, obj, "fixture", "pattern")
+        audit = dict(valid=True, rewards=verified["public"]["rewards"], added=False, staged=False,
+                     source="pattern", evaluation_reason="fixture")
+        audit["reason"] = "duplicate class" if damage == "duplicate" else "below the elite threshold"
+        if damage == "score":
+            audit["rewards"] = {"score": 999}
+        tools.record(db, state, "evaluate_design" if damage == "event" else "propose_design", audit)
+        db.execute("DROP TABLE IF EXISTS direct_origins")
+        if damage == "revision":
+            state["revision"] = 0
+        task = runtime._task(state)
+        observe = runtime._observer(db, state, task, "acquire", "root", lambda: 5)
+        observe(task.encode(obj), 0, stage="acquire", sealed=True, origin={"split": "holdout"})
+        if damage == "owner":
+            db.execute("UPDATE classes SET row_id=999")
+        if damage in ("object", "check", "origin"):
+            packet = json.loads(db.execute("SELECT packet FROM certificates").fetchone()[0])
+            if damage == "object":
+                packet["object"] = {}
+            elif damage == "check":
+                packet["independent"].pop("score")
+            else:
+                packet["origin"] = None
+            db.execute("UPDATE certificates SET packet=?", (encoded(packet),))
+    assert runtime.inspect(tmp_path)["public_certificate_count"] == int(damage == "none")
+    if damage == "none":
+        assert runtime.verify(tmp_path, 0)["verified"]
+    else:
+        with pytest.raises(ledger.IneligibleCertificate):
+            tools.read_certificate(tmp_path, 0)
+
+
+
+def test_operator_releases_snapshot_before_slow_replay(tmp_path, monkeypatch):
+    with campaign(tmp_path) as (_, _, draw, _):
+        draw()
+    def replay(c, record, task, obj):
+        with runtime._connect(tmp_path, write=True) as db:
+            db.execute("PRAGMA busy_timeout=0")
+            runtime._save(db, runtime._read(db))
+            db.commit()
+        return {k: task.verify(obj)[k] for k in ("key", "score", "valid")}
+    monkeypatch.setattr(artifacts, "independent", replay)
+    assert runtime.verify(tmp_path, 0)["verified"]

@@ -188,3 +188,26 @@ def test_default_miniature_allows_a_slow_qualified_checker(monkeypatch):
     assert exact.reserve(walls[0], 60.01)[1] >= 5
     problem_tools.miniature("slow", seconds=900)
     assert walls[1] == 900
+
+def test_campaign_replay_uses_the_remaining_time(monkeypatch):
+    from agenticdd import admission
+    from agenticdd.core import artifacts
+    seen = []
+    def replay(spec, site, objects, timeout=60):
+        seen.append(timeout)
+        return [{"valid": True}]
+    monkeypatch.setattr(admission, "independent_replay", replay)
+    task = type("Task", (), {"name": "demo", "fast_reward": True})()
+    artifacts.independent({"design_type": {"name": "demo"}, "discovery_protocol": 6},
+                          {"installation": "fixture"}, task, {}, timeout=.25)
+    assert seen == [.25]
+
+
+
+def test_local_checker_cannot_outlive_a_short_allowance():
+    import subprocess
+    from agenticdd.core import artifacts
+    from test_core_host import brief
+    contract = dict(brief(7), discovery_protocol=6)
+    with pytest.raises(subprocess.TimeoutExpired):
+        artifacts.independent(contract, None, artifacts.resolve(contract), {}, timeout=.0001)

@@ -256,6 +256,9 @@ def summary(root):
     display = campaign.get("reward_display") or _display(root)
     print(f"Campaign state: {campaign.get('phase')} (reason: {campaign.get('stop_reason')}); "
           f"clock {campaign.get('elapsed_seconds', 0):.0f} s; Marvin's turns: {session.get('n_steps')}")
+    capacity = campaign.get("final_check_capacity")
+    if capacity is not None:
+        print(f"The current reserve allows up to {capacity} final checks.")
     checked = campaign.get("exact")
     numerical = str((display or {}).get("label", "")).endswith("(numerical)")
     if checked:
@@ -290,10 +293,17 @@ def summary(root):
     if numerical:
         print("  The reward of this problem is numerical: computed in floating point and rounded. "
               "These values are computed, not certified.")
-    report = session.get("final_message") or ""
+    warning = campaign.get("report_warning") or session.get("report_warning")
+    if warning:
+        print(warning)
+    report = "" if warning else session.get("final_message") or ""
     print("\nMarvin's final report" + (" (accepted by the host):\n" if session.get("status") == "completed" else " (not accepted yet):\n")
           + (report or "(none)"))
-    folders = sorted((Path(root) / "figures").glob("revision-*"), key=lambda p: int(p.name.split("-")[1]))
+    if campaign.get("protocol") == 6:
+        folder = (campaign.get("report_figures") or {}).get("directory")
+        folders = [Path(root) / folder] if folder else []
+    else:
+        folders = sorted((Path(root) / "figures").glob("revision-*"), key=lambda p: int(p.name.split("-")[1]))
     if folders:
         print("\nFigures:")
         for name in ("capture.png", "boosting.png"):

@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from agenticdd.contract import digest, score_value
-from agenticdd.core import ledger
+from agenticdd.core import exact, ledger
 
 NAMES = {
     "capture": ("heldout_elite", "capture"),
@@ -364,43 +364,73 @@ def _display(state):
     return None
 
 
-def _certificates(db, state):
-    # A report can run in a writer transaction without the protected reader view.
-    if state["contract"]["discovery_protocol"] != 6:
-        for packet, in db.execute("SELECT packet FROM certificates"):
-            yield packet
-        return
-    private = None
-    for key, in db.execute("SELECT objkey FROM certificates"):
-        if private is None:
-            private = ledger.private_keys(state["results"].get("acquire", {}))
-        ledger.check_certificate(db, key, private)
-        yield db.execute("SELECT packet FROM certificates WHERE objkey=?", (key,)).fetchone()[0]
+class UnavailableFigures(ValueError):
+    """The report remains usable when its private inputs or artifacts cannot be validated."""
 
 
-def check_receipt(state, excluded, blocked):
-    """Only reuse a filtered figure set for the same revision and exclusions."""
+def _binding(state, excluded, receipt):
+    from agenticdd.core import flow
+
+    fit = flow._fit(state)
+    return digest([state["revision"], fit.get("checkpoint"), fit.get("corpus"),
+                   sorted(excluded), receipt, state.get("exact")])
+
+
+def _check_root(root, state):
+    if Path(root).resolve() != Path(state["root"]).resolve():
+        raise UnavailableFigures("Figures withheld because the ledger belongs to a different directory.")
+
+
+def check_receipt(root, state, excluded, blocked):
+    """Validate the entire set before showing a path, bin or appendix."""
+    _check_root(root, state)
     receipt = state["report_figures"]
-    if blocked or (excluded and state.get("figure_exclusions") != digest(
-            [receipt["revision"], sorted(excluded)])):
-        raise ledger.IneligibleCertificate()
     _training_rows(state)
+    legacy = (not excluded and not blocked and "figure_exclusions" not in state
+              and receipt.get("directory") == f"figures/revision-{state['revision']}"
+              and isinstance(receipt.get("bins"), dict))
+    if (receipt.get("revision") != state["revision"]
+            or (not legacy and state.get("figure_exclusions") != _binding(state, excluded | set(blocked), receipt))):
+        raise UnavailableFigures("Stale figure receipt withheld.")
+    _files(state, receipt)
+
+
+def _files(state, receipt):
+    root = Path(state["root"])
+    directory = Path(receipt["directory"])
+    if (directory.parent != Path("figures") or not directory.name.startswith("revision-")
+            or (root / "figures").is_symlink() or (root / directory).is_symlink()):
+        raise UnavailableFigures("Unsafe figure path withheld.")
+    files = [directory / f"{name}.{ext}" for name in NAMES for ext in ("csv", "png", "pdf")]
+    for field, name in (("capture_evidence", "capture-evidence.md"), ("radius_sweep", "radius-sweep.md")):
+        if field in receipt:
+            if receipt[field] != str(directory / name):
+                raise UnavailableFigures("Unsafe figure appendix withheld.")
+            files.append(directory / name)
+    for path in files:
+        if (root / path).is_symlink() or not (root / path).is_file():
+            raise UnavailableFigures("Incomplete figure set withheld.")
 
 
 def _publication_keys(db, state):
-    if state["contract"].get("discovery_protocol") != 6:
-        return set()
     _, blocked = ledger.certificate_overview(db, state)
-    if blocked:
-        raise ledger.IneligibleCertificate()
-    return ledger.historical_exclusions(db, state)
+    return ledger.historical_exclusions(db, state, blocked)
 
 
 def _training_rows(state):
     data = state["results"].get("acquire", {})
     rows = data.get("training", [])
     fit = state["results"].get("refit") or state["results"].get("fit", {})
-    if fit.get("corpus"):
+    if state["contract"].get("discovery_protocol") == 6:
+        from agenticdd.core import flow
+
+        try:
+            active = flow.active_corpus(state)
+        except (OSError, ValueError, KeyError) as error:
+            raise UnavailableFigures("Figures withheld because the active corpus is unavailable or corrupt.") from error
+        if active is not None:
+            rows = active
+    elif fit.get("corpus"):
         from agenticdd.core import flow
 
         rows = flow._corpus(state)
@@ -422,7 +452,10 @@ def generate(db, state):
     }
     blocks = {}
     current = state.get("capture_attempts", 0)
-    excluded = ledger.historical_exclusions(db, state)
+    packets, blocked = ledger.certificate_overview(db, state)
+    excluded = ledger.historical_exclusions(db, state, blocked)
+    if excluded:
+        series["training_elite"] = [row for row in series["training_elite"] if row.get("key") not in excluded]
     # Live observations carry their global iteration; separate blocks by each invocation.
     for stage, packet in db.execute(
         "SELECT stage,row_json FROM occurrences WHERE stage IN ('pilot','capture','live') ORDER BY id"
@@ -457,7 +490,8 @@ def generate(db, state):
     display = _display(state)
     labels = {}
     if "exact" in state and state["contract"]["discovery_protocol"] == 6:
-        cached = state["exact"].get("best") or {}
+        status = exact.summary(db, excluded=excluded) if excluded else state["exact"]
+        cached = status.get("best") or {}
         key = cached.get("key")
         if key is not None:
             private = ledger.private_keys(data)
@@ -470,11 +504,15 @@ def generate(db, state):
         labels["best_label"] = "Best confirmed computed value" if numerical else "Best confirmed value"
         display = dict(display or {}, label="Fast reward" + (f" in {unit}" if unit else ""))
     else:
-        for packet in _certificates(db, state):
-            score = json.loads(packet)["score"]
+        for packet in packets:
+            if "error" in packet:
+                continue
+            score = packet["score"]
             if best is None or score_value(score) > score_value(best):
                 best = score
     root = Path(state["root"]) / "figures"
+    if state["contract"].get("discovery_protocol") == 6 and root.is_symlink():
+        raise UnavailableFigures("Unsafe figure path withheld.")
     root.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         stage = Path(tmp) / "plots"
@@ -488,6 +526,8 @@ def generate(db, state):
             display=display, **labels,
         )
         final = root / f"revision-{state['revision']}"
+        if state["contract"].get("discovery_protocol") == 6 and (final.exists() or final.is_symlink()):
+            final = root / (final.name + "-" + Path(tmp).name)
         extras = {}
         if "capture" in state["contract"]:
             from agenticdd.core.ledger import capture_records
@@ -522,7 +562,10 @@ def history(root, offset, limit):
         db.execute("BEGIN")
         state = runtime._read(db)
         if state.get("report_figures") and state["contract"].get("discovery_protocol") == 6:
-            check_receipt(state, _publication_keys(db, state), ())
+            try:
+                check_receipt(root, state, _publication_keys(db, state), ())
+            except (UnavailableFigures, ledger.IneligibleCertificate):
+                state.pop("report_figures", None)
         location = state.get("report_figures", {}).get("directory")
     rows = []
     if location:
@@ -555,19 +598,30 @@ def ensure(root):
 
     with runtime._writer(root), runtime._connect(root, write=True) as db:
         state = runtime._read(db)
-        excluded = _publication_keys(db, state)
+        v6 = state["contract"].get("discovery_protocol") == 6
+        excluded = _publication_keys(db, state) if v6 else set()
         if state.get("report_figures", {}).get("revision") == state["revision"]:
-            if state["contract"].get("discovery_protocol") == 6:
-                check_receipt(state, excluded, ())
-            return state["report_figures"]
-        if excluded and (Path(root) / "figures" / f"revision-{state['revision']}").exists():
-            # Never reuse an orphaned directory written before the public filter.
-            raise ledger.IneligibleCertificate()
+            try:
+                if v6:
+                    check_receipt(root, state, excluded, ())
+                return state["report_figures"]
+            except (UnavailableFigures, ledger.IneligibleCertificate):
+                pass
+        if v6 and "exact_timing" in state and state["phase"] == "interrupted":
+            return {"report_warning": "Figures withheld while the action is interrupted."}
         started, cpu = time.monotonic(), time.process_time()
-        receipt = generate(db, state)
-        if excluded:
-            # The receipt is public. Keep this binding inside the session.
-            state["figure_exclusions"] = digest([state["revision"], sorted(excluded)])
+        try:
+            if v6:
+                _check_root(root, state)
+            receipt = generate(db, state)
+            if v6:
+                _files(state, receipt)
+                state["figure_exclusions"] = _binding(state, excluded, receipt)
+        except (UnavailableFigures, ledger.IneligibleCertificate) as error:
+            if not v6:
+                raise
+            return {"report_warning": str(error) if isinstance(error, UnavailableFigures)
+                    else "Figures withheld because the training corpus includes private evidence."}
         state["report_figures"] = receipt
         db.execute(
             "INSERT INTO charges VALUES(?,?,?,?,?)",

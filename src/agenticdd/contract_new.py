@@ -157,8 +157,10 @@ def verifier_words(info, contract=None):
                   "confirmed designs and its fast reward. State how many were refuted and whether checks remain." + marvin)
         if contract:
             count = contract["verifier"].get("final_check_capacity")
-            detail = (f" The reserve covers {count} checks at the measured speed." if count is not None
+            detail = (f" The reserve initially covers {count} checks at the measured speed." if count is not None
                       else " The first timed check determines how many final checks fit in the reserve.")
+            detail += (" The current capacity uses the larger of the initial estimate and the median of completed"
+                       " checks. It can fall below five during search. Report any checks still owed.")
             plain += detail
             marvin += detail
     return plain, marvin
