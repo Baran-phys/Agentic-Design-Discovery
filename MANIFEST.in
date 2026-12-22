@@ -13,3 +13,6 @@ exclude tests/test_lineage_rehearsal.py
 exclude tests/test_lineage_replay.py
 exclude tests/test_rehearsal_storage.py
 exclude tests/test_storage_budget.py
+exclude scripts/measure_active_ledger.py
+exclude tests/test_compact_measurements.py
+prune *.agenticdd-archive

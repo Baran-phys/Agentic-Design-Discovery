@@ -14,7 +14,7 @@ import time
 import uuid
 
 from agenticdd.contract import encoded
-from agenticdd.core import artifacts, exact, runtime
+from agenticdd.core import artifacts, exact, ledger, runtime
 
 
 def allowance(root, action, settings, revision):
@@ -250,10 +250,7 @@ def _settle(root, args, wall, cpu, limit, *, expired=True):
                         "chance_objects", p["chance_valid_min"]
                     ),
                 )
-                attempts, valid = db.execute(
-                    "SELECT COUNT(*),COALESCE(SUM(json_extract(row_json,'$.raw_valid')),0) "
-                    "FROM occurrences WHERE stage='pilot' AND sealed=0"
-                ).fetchone()
+                attempts, valid = ledger.pilot_counts(db, s["contract"].get("ledger_storage"))
                 result.update(
                     evaluations=attempts,
                     valid_objects=valid,

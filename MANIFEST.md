@@ -1,6 +1,6 @@
-# AgenticDD 1.2.1 release contents
+# AgenticDD 1.3.0 release contents
 
-The public source tree contains 120 Python modules under `src/agenticdd` and 132 test modules. The engine and both plugin manifests use version 1.2.1. The contract format remains `"agenticdd": 1`. The independently packaged Heilbronn example remains at 1.0.5.
+The public source tree contains 125 Python modules under `src/agenticdd` and 139 test modules. The engine and both plugin manifests use version 1.3.0. The contract format remains `"agenticdd": 1`. The independently packaged Heilbronn example remains at 1.0.5.
 
 | Area | Contents |
 |---|---|
@@ -8,6 +8,10 @@ The public source tree contains 120 Python modules under `src/agenticdd` and 132
 | Source distribution | Engine sources, build metadata, README, licences and public tests |
 | Public repository | Also includes plugin files, examples, tutorial, reference fixtures, documentation and source checks used by the full suite |
 | Local research | Design notes, internal reports, rehearsal and storage utilities, their tests, campaign ledgers and experimental storage code stay outside the release |
+
+## Storage in 1.3.0
+
+Protocol 6 supports the optional `ledger_storage` contract key. The engine includes `core/occurrence_codec.py`, `core/compact_ledger.py` and the operator commands in `archive_cli.py`, `core/campaign_archive.py` and `core/archive_stream.py`. Seven test modules cover the two layouts, replay and offline transport. The study drivers, measurement harness, local tests, archives and receipts stay outside the distributions.
 
 ## Maintenance in 1.2.1
 

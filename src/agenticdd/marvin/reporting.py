@@ -97,6 +97,10 @@ def floor_table(state, registered):
         rows["capture.parent_sampling"]["bound"] = "uniform_with_replacement"
         setrow("capture.mode", mode)
         setrow("capture.margin", state["contract"]["capture_margin"])
+    storage = state["contract"].get("ledger_storage")
+    if storage:
+        rows["ledger_storage"] = dict(bound=None, registered_bound=None, waiver=None,
+                                     selected=storage, observed=storage, used=storage)
     rule = state["contract"].get("parent_selection")
     if rule:
         rows["flowttd.parent_selection"] = dict(bound=None, registered_bound=None, waiver=None,

@@ -100,3 +100,26 @@ def test_the_clock_check_prices_the_data_stage_as_serial_work():
     assert two["needed_seconds"] == eight["needed_seconds"]  # the same serial work, whatever the CPUs
     small = contract_new.clock_need({**quote, "source_seconds": 4.0}, cpus=2, shares=shares)
     assert small["needed_seconds"] == 604  # then the pilot's own total binds, with the data stage counted as serial
+
+
+def test_compact_cli_is_explicit_in_contract_and_brief(tmp_path, capsys):
+    out, brief = tmp_path / "c.json", tmp_path / "brief.md"
+    args = ["new", "--family", "heilbronn-square", "--count", "13", "--wall", "1800",
+            "--cpus", "2", "--out", str(out), "--brief-out", str(brief), "--no-clock-check"]
+    contract_new.main(args)
+    plain = json.loads(out.read_bytes())
+    assert "ledger_storage" not in plain and "compact-v1" not in brief.read_text()
+    assert "compact-v1" not in capsys.readouterr().out
+    contract_new.main(args + ["--ledger-storage", "compact-v1"])
+    assert json.loads(out.read_bytes()) == dict(plain, ledger_storage="compact-v1")
+    assert "compact-v1" in brief.read_text()
+    assert "compact-v1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["compact", "", False])
+def test_bad_storage_never_writes_contract(tmp_path, value):
+    out = tmp_path / "c.json"
+    with pytest.raises(ValueError, match="ledger_storage"):
+        contract_new.new("heilbronn-square", {"count": 13}, wall=1800, cpus=2, out=out,
+                         ledger_storage=value)
+    assert not out.exists()

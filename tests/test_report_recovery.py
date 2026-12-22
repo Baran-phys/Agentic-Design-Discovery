@@ -9,8 +9,9 @@ from test_certificate_eligibility import campaign, entry
 from test_exact_campaign import MATRIX
 
 
-def test_live_reacquire_incomplete_fit_keeps_readers_open(tmp_path):
-    with campaign(tmp_path) as (db, s, _, _):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_live_reacquire_incomplete_fit_keeps_readers_open(tmp_path, storage):
+    with campaign(tmp_path, storage=storage) as (db, s, _, _):
         s.update(phase="live", frozen_recipe={"radius": .25})
         s["results"]["fit"] = dict(checkpoint="earlier", corpus=flow._store_corpus(s, []))
         assert "acquire" in runtime.actions(s)
@@ -51,8 +52,9 @@ def test_failed_refit_cannot_replace_active_corpus(tmp_path):
 
 
 @pytest.mark.parametrize("damage", ["missing", "digest"])
-def test_corrupt_active_fit_does_not_break_inspection(tmp_path, damage):
-    with campaign(tmp_path) as (db, s, _, _):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_corrupt_active_fit_does_not_break_inspection(tmp_path, damage, storage):
+    with campaign(tmp_path, storage=storage) as (db, s, _, _):
         ref = flow._store_corpus(s, [entry("a", 9)])
         s["results"]["fit"] = dict(checkpoint="active", corpus=ref)
         runtime._save(db, s)
@@ -70,10 +72,11 @@ def test_corrupt_active_fit_does_not_break_inspection(tmp_path, damage):
 
 
 @pytest.mark.parametrize("damage", ["class", "occurrence", "private"])
-def test_legacy_mixed_history_opens_filtered_report(tmp_path, damage):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_legacy_mixed_history_opens_filtered_report(tmp_path, damage, storage):
     from test_certificate_eligibility import damaged_history
 
-    state = damaged_history(tmp_path, damage)
+    state = damaged_history(tmp_path, damage, storage)
     unsafe = tmp_path / "figures" / "revision-0"
     unsafe.mkdir(parents=True)
     (unsafe / "boosting.csv").write_text("STALE-PRIVATE-DATA")

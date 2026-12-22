@@ -7,7 +7,9 @@ from contextlib import contextmanager
 from fractions import Fraction
 
 from agenticdd.contract import digest, encoded, score_value
+from agenticdd.core import compact_ledger
 from agenticdd.core.capture import wire
+from agenticdd.core.compact_ledger import bind, figure_rows, insert_occurrence, pilot_counts, source_owner
 
 
 # The pre-release ledger has REAL affinity. Every integer strictly inside this
@@ -82,7 +84,7 @@ def record_direct(db, packet):
     """Bind the submitted object to the public prefix without adding a training row."""
     db.execute("CREATE TABLE IF NOT EXISTS direct_origins (objkey TEXT PRIMARY KEY, "
                "prefix INTEGER NOT NULL, identity TEXT NOT NULL)")
-    db.execute("INSERT OR IGNORE INTO direct_origins SELECT ?,COALESCE(MAX(id),0),? FROM occurrences",
+    db.execute("INSERT OR IGNORE INTO direct_origins(objkey,prefix,identity) SELECT ?,COALESCE(MAX(id),0),? FROM occurrences",
                (packet["key"], _identity(packet)))
 
 
@@ -111,6 +113,15 @@ def _direct_origin(db, key, packet):
             or packet.get("recipe") != "direct" or packet.get("object") != packet.get("raw_object")
             or packet.get("raw_valid") is not True):
         return False
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='occurrence_packets'").fetchone():
+        # A compact reader never projects a private packet. Only the original
+        # direct receipt can record the first later valid private owner.
+        proof = db.execute(
+            "SELECT d.identity FROM direct_origins d JOIN classes c ON c.key=d.objkey "
+            "JOIN occurrences o ON o.id=c.row_id WHERE d.objkey=? AND c.sealed=1 AND o.sealed=1 "
+            "AND d.first_private_id=o.id AND d.prefix<o.id", (key,)
+        ).fetchone()
+        return proof is not None and proof[0] == _identity(packet)
     owner = db.execute(
         "SELECT c.row_id, json_extract(o.row_json,'$.origin.block_revision') "
         "FROM classes c JOIN occurrences o ON o.id=c.row_id WHERE c.key=? AND c.sealed=1 AND o.sealed=1 "
@@ -169,6 +180,13 @@ def check_certificate(db, key, private):
     if stored != key:
         raise IneligibleCertificate()
     if stage == "propose_design" and kind == "null":
+        if compact_ledger.bound(db):
+            proof = db.execute(
+                "SELECT d.identity,c.packet FROM direct_origins d "
+                "JOIN main.certificates c ON c.objkey=d.objkey WHERE d.objkey=?", (key,)
+            ).fetchone()
+            if not proof or proof[0] != _identity(json.loads(proof[1])):
+                raise IneligibleCertificate()
         return
     if not owner or kind != "integer" or type(oid) is not int or oid <= 0:
         raise IneligibleCertificate()
@@ -270,11 +288,9 @@ def public_filter(excluded):
     )
 
 
-def initialize(db):
+def initialize(db, *, storage=None):
+    compact_ledger.initialize(db, storage=storage)
     db.executescript("""
-      CREATE TABLE IF NOT EXISTS occurrences (
-        id INTEGER PRIMARY KEY, stage TEXT NOT NULL, recipe TEXT NOT NULL, sealed INTEGER NOT NULL,
-        admitted INTEGER NOT NULL, score REAL NOT NULL, row_json BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS classes (key TEXT PRIMARY KEY, score REAL, row_id INTEGER, sealed INTEGER);
       CREATE INDEX IF NOT EXISTS rank ON classes(sealed,score DESC,key);
       CREATE TABLE IF NOT EXISTS cutoffs (singleton INTEGER PRIMARY KEY, score REAL, key TEXT);
@@ -300,7 +316,7 @@ def cutoff(db, *, conflicts=None):
     ).fetchone()
 
 
-def append(db, row, *, batch_start=False, conflicts=None):
+def append(db, row, *, batch_start=False, conflicts=None, storage=None):
     if batch_start:
         boundary = cutoff(db, conflicts=conflicts)
         db.execute(
@@ -332,10 +348,7 @@ def append(db, row, *, batch_start=False, conflicts=None):
             bound is None or score > bound or (score == bound and key <= tie_key)
         )
     )
-    cur = db.execute(
-        "INSERT INTO occurrences(stage,recipe,sealed,admitted,score,row_json) VALUES(?,?,?,?,?,?)",
-        (row["stage"], row["recipe"], row["sealed"], admitted, stored, encoded(row)),
-    )
+    cur = insert_occurrence(db, row, admitted, stored, storage)
     if row["valid"] and not row["sealed"]:
         previous = _previous_best(db, row["stage"])
         if previous is None or score > previous:
@@ -348,6 +361,9 @@ def append(db, row, *, batch_start=False, conflicts=None):
             "INSERT INTO classes VALUES(?,?,?,?)",
             (key, stored, cur.lastrowid, row["sealed"]),
         )
+        if storage and row["sealed"]:
+            db.execute("UPDATE direct_origins SET first_private_id=? "
+                       "WHERE objkey=? AND first_private_id IS NULL", (cur.lastrowid, key))
     return cur.lastrowid
 
 
@@ -377,10 +393,11 @@ def _previous_best(db, stage):
 
 
 def eligible(db, limit=None, *, occurrences=False, conflicts=None):
-    query = (
-        "SELECT o.row_json,o.id FROM classes c JOIN occurrences o ON o.id=c.row_id "
-        "WHERE c.sealed=0"
-    )
+    compact = compact_ledger.bound(db)
+    columns = "o.row_json,o.id,c.key" if compact else "o.row_json,o.id"
+    query = f"SELECT {columns} FROM classes c JOIN occurrences o ON o.id=c.row_id WHERE c.sealed=0"
+    if compact:
+        query += " AND o.sealed=0"
     if conflicts is None:
         conflicts = session_private_keys(db, public_owners_only=True)
     params = ()
@@ -393,12 +410,15 @@ def eligible(db, limit=None, *, occurrences=False, conflicts=None):
         db.execute(query, params) if exact or limit is None
         else db.execute(query + " LIMIT ?", (*params, limit))
     )
-    result = [
-        {k: row[k] for k in ("key", "score", "object", "valid")}
-        | ({"_occurrence": oid} if occurrences else {})
-        for packet, oid in rows
-        for row in (json.loads(packet),)
-    ]
+    result = []
+    for item in rows:
+        row = json.loads(item[0])
+        if compact and (row["key"] != item[2] or row["valid"] is not True or row["sealed"] is not False):
+            raise ValueError("compact class and representative disagree")
+        public = {k: row[k] for k in ("key", "score", "object", "valid")}
+        if occurrences:
+            public["_occurrence"] = item[1]
+        result.append(public)
     if exact:
         result.sort(key=lambda row: (-score_value(row["score"]), row["key"]))
         return result[:limit]

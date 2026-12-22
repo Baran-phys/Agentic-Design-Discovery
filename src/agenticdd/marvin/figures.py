@@ -457,11 +457,12 @@ def generate(db, state):
     if excluded:
         series["training_elite"] = [row for row in series["training_elite"] if row.get("key") not in excluded]
     # Live observations carry their global iteration; separate blocks by each invocation.
-    for stage, packet in db.execute(
-        "SELECT stage,row_json FROM occurrences WHERE stage IN ('pilot','capture','live') ORDER BY id"
-    ):
+    storage = state["contract"].get("ledger_storage")
+    excluded_digests = {digest(k) for k in excluded} if storage else set()
+    for stage, packet in ledger.figure_rows(db, storage):
         row = json.loads(packet)
-        if stage != "capture" and row.get("key") in excluded:
+        if stage != "capture" and (row.get("key") in excluded
+                                   or row.get("exclusion_digest") in excluded_digests):
             continue
         origin = row.get("origin", {})
         val = {

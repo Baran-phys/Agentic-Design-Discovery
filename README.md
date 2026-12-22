@@ -16,9 +16,28 @@ AgenticDD searches for mathematical designs (point sets, packings, matrices, cod
 7. Only then **FlowTTD**: the model proposes children of good parents, the verifier scores them, and the model is post-trained on the outcome.
 8. A certified design, or a re-plan; and Marvin's report with the two histograms.
 
-## Maintenance update 1.2.1
+## Ledger storage in 1.3.0
 
-With approval, upgrade the engine in your chosen environment with `python -m pip install --upgrade 'agenticdd>=1.2.1'` and run `python -m agenticdd doctor`. The plugin fallback `sh plugin/skills/marvin/scripts/setup.sh` only checks the environment. With explicit approval use `--install` for a new environment or `--update` for an existing one. It requires Python 3.10–3.13 and uses the pinned v1.2.1 archive. Python setup is separate.
+With approval, upgrade the engine in your chosen environment with `python -m pip install --upgrade 'agenticdd>=1.3.0'` and run `python -m agenticdd doctor`. The plugin fallback `sh plugin/skills/marvin/scripts/setup.sh` only checks the environment. With explicit approval use `--install` for a new environment or `--update` for an existing one. It requires Python 3.10–3.13 and uses the pinned v1.3.0 archive. Python setup is separate.
+
+For a **new protocol 6 campaign**, add `--ledger-storage compact-v1` to `agenticdd contract new`, or set `"ledger_storage": "compact-v1"` in the contract before signing it. The choice is fixed for the campaign. Omit the key for the original SQLite layout. Existing campaigns keep their layout. Older engines cannot read compact databases.
+
+Compact storage preserves occurrence IDs and the exact serialized observation, including copies. Each packet has its own checksum and a 64 MiB limit before compression. The backend still records every draw. Savings depend on the problem and apply to the occurrence table. Allow space for the remaining tables, checkpoints, fit corpora, SQLite journals and backups. Compression costs CPU time and can affect how much work fits on a clock.
+
+For a **settled protocol 6 campaign**, stop all other processes using the folder. Both layouts support an offline database archive on macOS or Linux with POSIX locks and atomic no-replace rename support on a local filesystem.
+
+```sh
+agenticdd archive pack ROOT --out saved.agenticdd-archive
+agenticdd archive verify saved.agenticdd-archive --campaign ROOT
+# Only if the database is missing from its original folder
+agenticdd archive restore saved.agenticdd-archive --campaign ROOT
+```
+
+Packing creates a new private directory with a compressed database and a receipt. It verifies a scratch restore and keeps the original database. The default codec is LZMA. Use `--codec gzip` for gzip. Allow room for the archive and an uncompressed verification copy. Verification also needs room for a full copy. Restore refuses to overwrite an existing database.
+
+Keep the original folder at its original path, including its lock, frozen instructions, checkpoints, fit corpora, programs and source traces. The archive covers the database alone. Keep it private alongside a trusted receipt. It contains private records and provides neither encryption nor authentication against a person who replaces both files. Unsettled actions, interrupted campaigns, outstanding final checks and SQLite sidecars prevent archiving. There is no automatic deletion or migration.
+
+## Maintenance update 1.2.1
 
 Protocol 6 inspection remains available after an incomplete fit. A direct target proposal can keep its certificate after a later private draw if the ledger proves the earlier public origin. Private split membership always blocks publication. Historical reports preserve certificate indices and warn when evidence or plots are withheld. A recorded target stop can lack a public certificate. Old files and transcripts remain on disk, so use the current summary and its validated figure paths.
 
@@ -64,7 +83,7 @@ Then write, for example:
 
 What happens:
 
-1. **Engine.** The 1.2.1 plugin requires AgenticDD 1.2.1 or later. Approve an upgrade before using an older installation with this plugin. On first use the agent looks for it in your Python environment and asks before installing it. With PyTorch already present the download is about 100 MB; otherwise about 300 MB (about 1.2 GB on disk, most of it PyTorch).
+1. **Engine.** The 1.3.0 plugin requires AgenticDD 1.3.0 or later. Approve an upgrade before using an older installation with this plugin. On first use the agent looks for it in your Python environment and asks before installing it. With PyTorch already present the download is about 100 MB; otherwise about 300 MB (about 1.2 GB on disk, most of it PyTorch).
 2. **Contract.** The agent studies your problem, asks what it needs, and shows you the contract in plain words: design, reward, target, time and CPUs. It proposes a clock of two hours and asks how long you want to give: the clock is the time Marvin has for the search. One pass through the pipeline takes 15 to 30 minutes for Heilbronn with 13 points in the measured campaigns; after that Marvin keeps improving the result until the clock ends. The host's pilot times your problem on your machine and says when the clock must be longer. No clock runs yet. The campaign starts only after your yes.
 3. **Campaign.** The model you started the chat with plays Marvin through the host's channel. The campaign is open-ended: after one pass through the pipeline Marvin keeps improving the result until the clock you agreed on ends, until it judges that nothing more can be gained, or until you tell it to stop. The pipeline, the floors and the gates are those described below. Questions of Marvin's reach you in the chat.
 4. **End.** You get Marvin's final report, the best value of each stage and two figures. Campaigns are kept in `~/AgenticDD/`.
@@ -76,7 +95,7 @@ The agent can read your files, and the campaign folder holds the sealed referenc
 ## Install by hand
 
 ```bash
-pip install 'agenticdd>=1.2.1'  # in your chosen Python 3.10+ environment
+pip install 'agenticdd>=1.3.0'  # in your chosen Python 3.10+ environment
 agenticdd doctor           # checks the installation and prints the paths of its commands
 ```
 

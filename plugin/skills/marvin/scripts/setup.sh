@@ -28,7 +28,7 @@ if not (3, 10) <= sys.version_info[:2] <= (3, 13):
 import agenticdd
 
 version = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:\.post\d+)?(?:\+[\w.]+)?", agenticdd.__version__)
-if not version or tuple(map(int, version.groups())) < (1, 2, 1):
+if not version or tuple(map(int, version.groups())) < (1, 3, 0):
     raise SystemExit(2)
 
 import agenticdd_heilbronn, torch, nevergrad, numpy, scipy, networkx, tiktoken
@@ -46,7 +46,7 @@ if [ "$#" -eq 0 ]; then
         echo "AgenticDD engine ready: $VENV"
         exit 0
     fi
-    fail "AgenticDD 1.2.1 or later is required. Ask before --install (new environment) or --update (existing)."
+    fail "AgenticDD 1.3.0 or later is required. Ask before --install (new environment) or --update (existing)."
 fi
 action="$1"
 shift
@@ -68,7 +68,7 @@ if [ "$#" -eq 1 ] && [ "$1" = "--development" ]; then
 elif [ "$#" -ne 0 ] || [ -n "$SOURCE$REF" ]; then
     fail "Source overrides require explicit --development after --install or --update."
 fi
-ARCHIVE="https://github.com/Baran-phys/Agentic-Design-Discovery/archive/${REF:-refs/tags/v1.2.1}.zip"
+ARCHIVE="https://github.com/Baran-phys/Agentic-Design-Discovery/archive/${REF:-refs/tags/v1.3.0}.zip"
 
 suitable() {
     "$1" -I -B -c 'import sys; raise SystemExit(not ((3, 10) <= sys.version_info[:2] <= (3, 13)))' 2>/dev/null
@@ -107,5 +107,5 @@ else
     install_package "agenticdd @ $ARCHIVE"
 fi
 
-check || fail "The installed engine did not pass the AgenticDD 1.2.1 check."
+check || fail "The installed engine did not pass the AgenticDD 1.3.0 check."
 echo "AgenticDD engine ready: $VENV"

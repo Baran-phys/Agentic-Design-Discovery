@@ -25,3 +25,6 @@ _to_delete/
 /tests/test_lineage_replay.py
 /tests/test_rehearsal_storage.py
 /tests/test_storage_budget.py
+/scripts/measure_active_ledger.py
+/tests/test_compact_measurements.py
+*.agenticdd-archive/

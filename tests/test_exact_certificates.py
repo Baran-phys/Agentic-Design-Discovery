@@ -238,10 +238,11 @@ def test_terminal_proposal_returns_settled_confirmation_status(tmp_path, monkeyp
     assert result["exact"]["refuted"] == 8
 
 @pytest.mark.parametrize("route", ["draw", "proposal"])
-def test_final_pass_completes_pending_target_certificate(tmp_path, monkeypatch, route):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_final_pass_completes_pending_target_certificate(tmp_path, monkeypatch, route, storage):
     from agenticdd.core import deadline, exact
     from test_exact_deadlines import create, inline_worker
-    state = create(tmp_path, monkeypatch, seconds=60)
+    state = create(tmp_path, monkeypatch, seconds=60, storage=storage)
     obj = {"matrix": MATRIX}
     with runtime._connect(tmp_path, write=True) as db:
         task = runtime._task(state)
@@ -280,11 +281,12 @@ def test_known_short_allowance_never_starts_an_ordinary_check(tmp_path, monkeypa
 
 
 
-def test_deferred_claim_survives_timeout_and_is_rechecked_for_privacy(tmp_path, monkeypatch):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_deferred_claim_survives_timeout_and_is_rechecked_for_privacy(tmp_path, monkeypatch, storage):
     import subprocess
     from agenticdd.core import exact
     from test_exact_deadlines import create
-    state = create(tmp_path, monkeypatch)
+    state = create(tmp_path, monkeypatch, storage=storage)
     with runtime._connect(tmp_path, write=True) as db:
         task = runtime._task(state)
         def timeout(obj):
@@ -319,11 +321,12 @@ def test_pending_target_precedes_already_confirmed_top_five(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("boundary", ["INSERT ON certificates", "DELETE ON pending_targets"])
-def test_failed_settlement_never_commits_partial_verdict(tmp_path, monkeypatch, boundary):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_failed_settlement_never_commits_partial_verdict(tmp_path, monkeypatch, boundary, storage):
     import sqlite3
     from agenticdd.core import certificates, exact
     from test_exact_deadlines import create
-    state = create(tmp_path, monkeypatch)
+    state = create(tmp_path, monkeypatch, storage=storage)
     with runtime._connect(tmp_path, write=True) as db:
         task = runtime._task(state)
         observe = runtime._observer(db, state, task, "acquire", "root", lambda: .001)

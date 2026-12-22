@@ -239,7 +239,7 @@ def _propose(db, state, verified, obj, reason, source, *, remaining=None):
             submitted=obj,
             repair_reason="unchanged",
         )
-        oid = ledger.append(db, occurrence, batch_start=True)
+        oid = ledger.append(db, occurrence, batch_start=True, storage=state["contract"].get("ledger_storage"))
         if result["added"]:
             training.append(candidate)
             data["training_objects"] = len(training)
