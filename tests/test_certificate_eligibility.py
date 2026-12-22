@@ -18,8 +18,10 @@ def entry(key, score):
 
 
 @contextmanager
-def campaign(root, *, target=1, mode="qualification", fast=False):
+def campaign(root, *, target=1, mode="qualification", fast=False, storage=None):
     contract = dict(brief(7), discovery_protocol=6, target=target)
+    if storage:
+        contract["ledger_storage"] = storage
     runtime.create(root, contract, development=True, mode=mode)
     with runtime._connect(root, write=True) as db:
         state = runtime._read(db)
@@ -45,9 +47,10 @@ def campaign(root, *, target=1, mode="qualification", fast=False):
 @pytest.mark.parametrize("target", [1, 320])
 @pytest.mark.parametrize("mode", ["qualification", "discovery"])
 @pytest.mark.parametrize("fast", [False, True])
-def test_sealed_first_never_enters_target_path(tmp_path, target, mode, fast):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_sealed_first_never_enters_target_path(tmp_path, target, mode, fast, storage):
     # The matrix has eigenvalues -5 and 2 (six times), hence absolute determinant 320.
-    with campaign(tmp_path, target=target, mode=mode, fast=fast) as (db, _, draw, calls):
+    with campaign(tmp_path, storage=storage, target=target, mode=mode, fast=fast) as (db, _, draw, calls):
         first = draw(True)
         second = draw()
         assert first["score"] == second["score"] == 320
@@ -68,8 +71,9 @@ def test_sealed_candidate_skips_novelty_even_with_fast_reward(tmp_path):
 
 
 @pytest.mark.parametrize("fast", [False, True])
-def test_session_private_target_cannot_stop_discovery(tmp_path, fast):
-    with campaign(tmp_path, mode="discovery", fast=fast) as (db, state, draw, calls):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_session_private_target_cannot_stop_discovery(tmp_path, fast, storage):
+    with campaign(tmp_path, storage=storage, mode="discovery", fast=fast) as (db, state, draw, calls):
         key = runtime._task(state).verify({"matrix": MATRIX})["key"]
         state["results"]["acquire"] = {"holdout": [{"key": key}]}
         assert draw()["key"] == key
@@ -77,8 +81,9 @@ def test_session_private_target_cannot_stop_discovery(tmp_path, fast):
         assert not db.execute("SELECT 1 FROM certificates").fetchone()
 
 
-def test_public_first_keeps_one_certificate_and_one_check(tmp_path):
-    with campaign(tmp_path) as (db, _, draw, calls):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_public_first_keeps_one_certificate_and_one_check(tmp_path, storage):
+    with campaign(tmp_path, storage=storage) as (db, _, draw, calls):
         assert not draw()["sealed"]
         assert draw(True)["sealed"]
         assert not draw()["sealed"]
@@ -133,8 +138,8 @@ def test_direct_proposal_without_occurrence_remains_readable(tmp_path, monkeypat
     assert runtime.verify(tmp_path, 0)["verified"]
 
 
-def damaged_history(root, damage):
-    with campaign(root) as (db, state, draw, _):
+def damaged_history(root, damage, storage=None):
+    with campaign(root, storage=storage) as (db, state, draw, _):
         row = draw()
         if damage == "class":
             db.execute("UPDATE classes SET sealed=1")
@@ -150,9 +155,10 @@ def damaged_history(root, damage):
 
 @pytest.mark.parametrize("damage", ["class", "occurrence", "private"])
 @pytest.mark.parametrize("reader", ["inspect", "marvin", "operator", "figure"])
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
 def test_historical_certificate_is_refused_before_replay_or_publication(
-        tmp_path, reader, damage, monkeypatch):
-    state = damaged_history(tmp_path, damage)
+        tmp_path, reader, damage, monkeypatch, storage):
+    state = damaged_history(tmp_path, damage, storage)
     monkeypatch.setattr(artifacts, "independent", lambda *a: pytest.fail("private replay"))
     if reader == "figure":
         class Filtered(Exception):
@@ -305,12 +311,13 @@ def test_private_owner_cannot_set_batch_cutoff(tmp_path, score):
 
 @pytest.mark.parametrize("split", ["holdout", "probe_holdout", "reference_pool", "validation_pool", "elite_reference"])
 @pytest.mark.parametrize("owner", [True, False])
-def test_exact_summary_ignores_checks_that_became_private(tmp_path, split, owner):
-    with campaign(tmp_path, fast=True) as (db, state, _, _):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_exact_summary_ignores_checks_that_became_private(tmp_path, split, owner, storage):
+    with campaign(tmp_path, storage=storage, fast=True) as (db, state, _, _):
         for key, score in (("secret", 320), ("runner", 2)):
             row = entry(key, score)
             if owner or key == "runner":
-                ledger.append(db, row)
+                ledger.append(db, row, storage=storage)
             exact.record(db, row, row, "confirmed", None, 1, 1)
         state["results"]["acquire"] = {split: [{"key": "secret"}]}
         runtime._save(db, state)
@@ -415,9 +422,14 @@ def test_historical_private_draws_are_excluded_from_public_statistics(tmp_path, 
 
 
 @pytest.mark.parametrize("stage", ["live", "pilot"])
-def test_no_historical_private_draw_in_public_plots(tmp_path, stage, monkeypatch):
-    with campaign(tmp_path) as (db, state, _, _):
-        ledger.append(db, dict(entry("private", 320), stage=stage, recipe="learned"))
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_no_historical_private_draw_in_public_plots(tmp_path, stage, monkeypatch, storage):
+    with campaign(tmp_path, storage=storage) as (db, state, _, _):
+        for sealed in (False, True):
+            ledger.append(db, dict(entry("private", 320), stage=stage, recipe="learned", sealed=sealed),
+                          storage=storage)
+        if storage:
+            db.execute("UPDATE occurrence_packets SET packet=x'00' WHERE sealed")
         state["results"]["acquire"] = {"holdout": [{"key": "private"}]}
         runtime._save(db, state)
 
@@ -448,8 +460,9 @@ def test_private_training_design_blocks_public_figure(tmp_path, monkeypatch, fit
             figures.generate(db, state)
 
 
-def test_batches_do_not_rescan_the_session(tmp_path):
-    with campaign(tmp_path, target=321) as (db, state, draw, _):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_batches_do_not_rescan_the_session(tmp_path, storage):
+    with campaign(tmp_path, storage=storage, target=321) as (db, state, draw, _):
         state["results"]["acquire"] = {"holdout": [dict(key="other")]}
         runtime._save(db, state)
         scans = []
@@ -512,8 +525,9 @@ def test_filtered_figure_set_stays_available_after_private_draw(tmp_path, monkey
     assert figures.history(tmp_path, 0, 10)["total"] == 0
 
 @pytest.mark.parametrize("reason", ["threshold", "cap", "staged"])
-def test_direct_origin_survives_later_private_draw(tmp_path, reason):
-    with campaign(tmp_path) as (db, s, _, _):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_direct_origin_survives_later_private_draw(tmp_path, reason, storage):
+    with campaign(tmp_path, storage=storage) as (db, s, _, _):
         if reason != "staged":
             s["results"]["acquire"] = dict(training=[], elite_threshold=321 if reason == "threshold" else 319)
         runtime._save(db, s)
@@ -542,8 +556,9 @@ def test_direct_origin_survives_later_private_draw(tmp_path, reason):
     assert runtime.inspect(tmp_path)["public_certificate_count"] == 0
 
 
-def test_direct_private_first_has_no_certificate(tmp_path):
-    with campaign(tmp_path) as (_, _, draw, _):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_direct_private_first_has_no_certificate(tmp_path, storage):
+    with campaign(tmp_path, storage=storage) as (_, _, draw, _):
         draw(True)
     obj = {"matrix": MATRIX}
     checked = designs._worker_result(tmp_path, obj, True)
@@ -605,3 +620,23 @@ def test_operator_releases_snapshot_before_slow_replay(tmp_path, monkeypatch):
         return {k: task.verify(obj)[k] for k in ("key", "score", "valid")}
     monkeypatch.setattr(artifacts, "independent", replay)
     assert runtime.verify(tmp_path, 0)["verified"]
+
+
+@pytest.mark.parametrize("damage", ["receipt", "packet"])
+def test_compact_direct_certificate_needs_original_identity(tmp_path, damage):
+    with campaign(tmp_path, storage="compact-v1") as (db, state, _, _):
+        state["results"]["acquire"] = dict(elite_threshold=321, training=[])
+        runtime._save(db, state)
+    obj = {"matrix": MATRIX}
+    proposal = designs._worker_result(tmp_path, obj, True)
+    with runtime._connect(tmp_path, write=True) as db:
+        designs._propose(db, runtime._read(db), proposal, obj, "fixture", "pattern")
+    assert runtime.inspect(tmp_path)["public_certificate_count"] == 1
+    with runtime._connect(tmp_path, write=True) as db:
+        if damage == "receipt":
+            db.execute("DELETE FROM direct_origins")
+        else:
+            packet = json.loads(db.execute("SELECT packet FROM certificates").fetchone()[0])
+            packet["origin"]["source"] = "different"
+            db.execute("UPDATE certificates SET packet=?", (encoded(packet),))
+    assert runtime.inspect(tmp_path)["public_certificate_count"] == 0

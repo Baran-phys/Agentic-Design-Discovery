@@ -70,6 +70,14 @@ def _connect(root, *, write=False, create=False):
         raise ValueError("protocol 4 campaign does not exist")
     with closing(sqlite3.connect(path, timeout=10)) as db:
         try:
+            storage = None
+            if not create and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name IN ('occurrence_packets','occurrence_format')"
+            ).fetchone():
+                contract, = db.execute("SELECT json_extract(state,'$.contract') FROM session WHERE id=1").fetchone()
+                contract = json.loads(contract)
+                ledger.bind(db, contract)
+                storage = contract["ledger_storage"]
             if (
                 write
                 and not create
@@ -77,8 +85,11 @@ def _connect(root, *, write=False, create=False):
                     "SELECT 1 FROM sqlite_master WHERE name='stage_best'"
                 ).fetchone()
             ):
+                # Check the contract before an additive repair commits any schema change.
+                if storage is None:
+                    _read(db)
                 previous = ledger.best_by_stage(db)
-                ledger.initialize(db)
+                ledger.initialize(db, storage=storage)
                 for stage, row in previous.items():
                     hit = db.execute(
                         "SELECT id,score FROM occurrences WHERE stage=? AND sealed=0 AND json_extract(row_json,'$.key')=? ORDER BY id LIMIT 1",
@@ -117,7 +128,12 @@ def _save(db, s):
 
 
 def _read(db):
-    return json.loads(db.execute("SELECT state FROM session WHERE id=1").fetchone()[0])
+    state = json.loads(db.execute("SELECT state FROM session WHERE id=1").fetchone()[0])
+    if "ledger_storage" in state.get("contract", {}) and not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='occurrence_packets'"
+    ).fetchone():
+        raise ValueError("ledger storage differs from contract")
+    return state
 
 
 def _task(s):
@@ -276,7 +292,7 @@ def create(
             )
     with _writer(root), _connect(root, write=True, create=True) as db:
         db.execute("CREATE TABLE session(id INTEGER PRIMARY KEY,state BLOB NOT NULL)")
-        ledger.initialize(db)
+        ledger.initialize(db, storage=c.get("ledger_storage"))
         if lifecycle.version(s):
             prompt.freeze(root, s["prompt_receipt"], floors=floor_bytes, capture=c.get("capture"))
         db.execute(
@@ -810,6 +826,7 @@ def _verify_proposal(task, raw, seed, state):
 
 def _observer(db, s, task, action, recipe_id, remaining, independent=None):
     seen = 0
+    storage = s["contract"].get("ledger_storage")
     target = s["contract"]["target"]
     private = None
     conflicts = None
@@ -861,7 +878,7 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
                 score=s["invalid_reward"],
                 witness={"reason": origin["move_failure"]},
             )
-            ledger.append(db, row, batch_start=(seen % 128 == 0), conflicts=conflicts)
+            ledger.append(db, row, batch_start=(seen % 128 == 0), conflicts=conflicts, storage=storage)
             seen += 1
             return row
         if preverified is not None:
@@ -926,7 +943,7 @@ def _observer(db, s, task, action, recipe_id, remaining, independent=None):
             if private and row["key"] in private:
                 # A session-private observation stays private even in rehearsal.
                 row["sealed"] = True
-            oid = ledger.append(db, row, batch_start=(seen % 128 == 0), conflicts=conflicts)
+            oid = ledger.append(db, row, batch_start=(seen % 128 == 0), conflicts=conflicts, storage=storage)
             # The provisional decision above only reserves the savepoint.
             # append has now applied the first representative's seal.
             if target_candidate and lifecycle.version(s):
@@ -1546,12 +1563,7 @@ def advance(
             def source_owner(key):
                 # The first verified occurrence owns the class for the entire campaign,
                 # including optimizer observations discarded by the per-run elite cap.
-                stage, split, sealed = db.execute(
-                    "SELECT o.stage, json_extract(o.row_json, '$.origin.split'), c.sealed "
-                    "FROM classes c JOIN occurrences o ON o.id=c.row_id WHERE c.key=?",
-                    (key,),
-                ).fetchone()
-                return split if stage == "acquire" else "sealed" if sealed else "public"
+                return ledger.source_owner(db, key, s["contract"].get("ledger_storage"))
 
             observe.source_owner = source_owner
 

@@ -36,7 +36,7 @@ def floor_profile(version=4):
 
 def mathematical_payload(contract):
     fields = FIELDS | ({"capture", "capture_margin"} if "capture" in contract else set())
-    fields |= {"parent_selection"} & contract.keys()
+    fields |= {"parent_selection", "ledger_storage"} & contract.keys()
     return {name: contract[name] for name in sorted(fields)}
 
 
@@ -50,6 +50,14 @@ def validate_contract(c):
         margin = c.get("capture_margin")
         if type(margin) not in (int, float) or not 0 <= margin < 1:
             raise ValueError("capture_margin must be a number in [0,1) when capture is set")
+    if "ledger_storage" in c:
+        from agenticdd.core.occurrence_codec import STORAGE
+
+        if c.get("discovery_protocol") != 6:
+            raise ValueError("ledger_storage requires protocol 6")
+        if c["ledger_storage"] != STORAGE:
+            raise ValueError(f'ledger_storage must be "{STORAGE}"')
+        optional.add("ledger_storage")
     if "parent_selection" in c:
         from agenticdd.sampling.parent_selection import validate
 

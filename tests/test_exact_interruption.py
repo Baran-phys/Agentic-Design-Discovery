@@ -81,9 +81,13 @@ def supervise(root, patch, point):
     patch.setattr(deadline, "allowance", lambda *a: 8)
 
 
-def test_kill_during_target_check_preserves_candidate(tmp_path, monkeypatch):
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_kill_during_target_check_preserves_candidate(tmp_path, monkeypatch, storage):
     monkeypatch.setattr(type(artifacts.resolve(contract())), "fast_reward", True, raising=False)
-    runtime.create(tmp_path, contract(.01), development=True, prior=[{"matrix": MATRIX}])
+    cfg = contract(.01)
+    if storage:
+        cfg["ledger_storage"] = storage
+    runtime.create(tmp_path, cfg, development=True, prior=[{"matrix": MATRIX}])
     supervise(tmp_path, monkeypatch, "check")
     got = deadline.advance(tmp_path, "prior", {}, 0)
     assert (tmp_path / "worker-at-boundary").exists()

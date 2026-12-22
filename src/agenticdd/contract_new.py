@@ -99,7 +99,7 @@ def _value(reward, unit):
     return f"{reward:,} ({label} {float(Fraction(reward, divide)):.6g})"
 
 
-def new(family, params, *, target=None, wall, cpus, out, gpus=0):
+def new(family, params, *, target=None, wall, cpus, out, gpus=0, ledger_storage=None):
     """Write the contract to ``out`` and return its plain-word summary. Raises ValueError with a plain message."""
     info = _family(family)
     sections, best_known = info["build"](dict(params))
@@ -121,6 +121,8 @@ def new(family, params, *, target=None, wall, cpus, out, gpus=0):
         if seconds is not None:
             contract["verifier"]["median_seconds_per_exact_check"] = seconds
             contract["verifier"]["final_check_capacity"] = exact.timing(contract)["capacity"]
+    if ledger_storage is not None:
+        contract["ledger_storage"] = ledger_storage
     _check(contract)
     Path(out).write_text(json.dumps(contract, indent=2) + "\n")
     return summary(family, contract)
@@ -181,6 +183,8 @@ def summary(family, contract):
         f"Budget:      {budget['wall_seconds']} seconds of real time from the moment the campaign is created, "
         f"{budget['cpu_count']} CPUs, {budget['gpu_count']} GPUs",
     ]
+    if "ledger_storage" in contract:
+        lines.append(f"Ledger:     {contract['ledger_storage']} for this campaign")
     return "\n".join(lines)
 
 
@@ -204,6 +208,8 @@ def brief(family, contract, notes=""):
         f"**Prior knowledge.** {info['prior']}",
         "**Budget.** As in the contract.",
     ]
+    if "ledger_storage" in contract:
+        parts.append(f"**Ledger storage.** The contract fixes `{contract['ledger_storage']}` for this campaign.")
     if notes.strip():
         parts.append("**Notes from the mathematician.**\n\n" + notes.strip())
     return "\n\n".join(parts) + "\n"
@@ -328,6 +334,7 @@ def main(argv):
     make.add_argument("--cpus", type=int, required=True)
     make.add_argument("--out", type=Path, required=True)
     make.add_argument("--brief-out", type=Path)
+    make.add_argument("--ledger-storage", choices=["compact-v1"], help="opt into compact protocol 6 storage")
     make.add_argument("--notes", default="", help="the mathematician's own notes, added to the brief")
     make.add_argument("--no-clock-check", action="store_true", help="do not run the pilot that checks the clock")
     check = sub.add_parser("clock", help="check a contract's clock against the host's pilot on this machine")
@@ -345,7 +352,8 @@ def main(argv):
         key, _, value = item.partition("=")
         params[key] = json.loads(value) if value[:1] in "-0123456789[{\"tf" else value
     try:
-        text = new(a.family, params, target=a.target, wall=a.wall, cpus=a.cpus, out=a.out)
+        text = new(a.family, params, target=a.target, wall=a.wall, cpus=a.cpus, out=a.out,
+                   ledger_storage=a.ledger_storage)
         if a.brief_out:
             a.brief_out.write_text(brief(a.family, json.loads(a.out.read_text()), a.notes))
     except ValueError as error:

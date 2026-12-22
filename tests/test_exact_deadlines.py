@@ -21,8 +21,10 @@ def contract(seconds=None):
     return c
 
 
-def create(root, patch, seconds=1, fast=True):
+def create(root, patch, seconds=1, fast=True, storage=None):
     c = contract(seconds)
+    if storage:
+        c["ledger_storage"] = storage
     task = artifacts.resolve(c)
     if fast:
         patch.setattr(type(task), "fast_reward", True, raising=False)
@@ -31,12 +33,12 @@ def create(root, patch, seconds=1, fast=True):
     return read(root)
 
 
-def seed_rows(root):
+def seed_rows(root, storage=None):
     with runtime._connect(root, write=True) as db:
         for i in range(8):
             row = dict(key=str(i), object=i, score=i, valid=True, sealed=False,
                        stage="live", recipe="r/learned", origin={})
-            ledger.append(db, row, batch_start=True)
+            ledger.append(db, row, batch_start=True, storage=storage)
 
 
 def answer(c, record, task, obj, **kwargs):
@@ -156,9 +158,10 @@ def test_no_time_left_keeps_checks_owed(tmp_path, monkeypatch):
     assert read(tmp_path)["exact"]["owed"]
 
 
-def test_hard_kill_in_final_pass_keeps_committed_work_and_no_duplicate(tmp_path, monkeypatch):
-    state = create(tmp_path, monkeypatch)
-    seed_rows(tmp_path)
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_hard_kill_in_final_pass_keeps_committed_work_and_no_duplicate(tmp_path, monkeypatch, storage):
+    state = create(tmp_path, monkeypatch, storage=storage)
+    seed_rows(tmp_path, storage)
     with runtime._connect(tmp_path, write=True) as db:
         state.update(phase="budget_review", ended=time.time())
         runtime._save(db, state)
@@ -256,8 +259,9 @@ def test_first_measurement_updates_capacity_seen_by_marvin(tmp_path, monkeypatch
     assert "final_check_capacity" not in read(tmp_path)["contract"]["verifier"]
 
 
-def test_supervised_live_settlement_preserves_last_committed_draws(tmp_path, monkeypatch):
-    state = create(tmp_path, monkeypatch)
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_supervised_live_settlement_preserves_last_committed_draws(tmp_path, monkeypatch, storage):
+    state = create(tmp_path, monkeypatch, storage=storage)
     with runtime._connect(tmp_path, write=True) as db:
         state.update(phase="live", post_opened=True)
         runtime._save(db, state)
@@ -266,7 +270,7 @@ def test_supervised_live_settlement_preserves_last_committed_draws(tmp_path, mon
         args = json.loads(packet.read_bytes())
         if not args.get("final"):
             calls.append("live")
-            seed_rows(tmp_path)
+            seed_rows(tmp_path, storage)
             return True, .01
         calls.append("final")
         return inline_worker(packet, until)
