@@ -359,11 +359,13 @@ def inspect(root):
                 warnings.append("Ineligible historical evidence withheld.")
                 if s["phase"] == "target_reached" and len(certs) == len(blocked):
                     warnings.append("The recorded target stop has no public certificate.")
-            if s.get("report_figures"):
+            if "report_figures" in s or "figure_exclusions" in s or "report_due" in s:
                 from agenticdd.marvin import figures
 
                 try:
                     figures.check_receipt(root, s, excluded, blocked)
+                except figures.ExpiredFigures:
+                    s.pop("report_figures")
                 except (figures.UnavailableFigures, ledger.IneligibleCertificate) as error:
                     s.pop("report_figures", None)
                     warnings.append(str(error) if isinstance(error, figures.UnavailableFigures)
@@ -1508,6 +1510,14 @@ def advance(
         s["eligible_rows"] = hydrated
         if representatives is not None:
             s["_representatives"] = representatives
+        # Validate outgoing figure inputs after reserving the action so the
+        # meter includes the check exactly once, even on a supervised call.
+        retire_figures = False
+        if (lifecycle.version(s) and s.get("report_figures") and action != "live"
+                and (action in ("acquire", "fit", "refit", "codec") or "exact_timing" in s)):
+            from agenticdd.marvin import figures
+
+            retire_figures = figures.can_retire(root, db, s)
         recipe = _stream_recipe(s, task, action, cfg)
         independent = None
         if "exact_timing" not in s and s["mode"] == "qualification" and s["contract"]["discovery_protocol"] in (
@@ -1721,6 +1731,8 @@ def advance(
                 # The event settles the search. Only the remaining check cost
                 # can be outstanding if the supervisor loses this worker.
                 s["ordinary_check"] = dict(s["pending"])
+        if retire_figures:
+            figures.retire(s)
         meter.tick(meter.last)
         w, cpu = meter.wall - meter_start, meter.cpu - meter_cpu
         s.pop("public_keys_before_acquire", None)
@@ -1733,7 +1745,7 @@ def advance(
         needs_report = lifecycle.version(s) and (
             action == "live" or s["phase"] in TERMINAL
         )
-        if needs_report:
+        if needs_report or retire_figures:
             s["report_due"] = s["revision"]
         if s["phase"] in TERMINAL:
             s["ended"] = time.time()

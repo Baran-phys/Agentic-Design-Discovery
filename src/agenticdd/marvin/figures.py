@@ -368,11 +368,15 @@ class UnavailableFigures(ValueError):
     """The report remains usable when its private inputs or artifacts cannot be validated."""
 
 
+class ExpiredFigures(UnavailableFigures):
+    """The validated plots belong to an earlier revision and must not be shown."""
+
+
 def _binding(state, excluded, receipt):
     from agenticdd.core import flow
 
     fit = flow._fit(state)
-    return digest([state["revision"], fit.get("checkpoint"), fit.get("corpus"),
+    return digest([receipt["revision"], fit.get("checkpoint"), fit.get("corpus"),
                    sorted(excluded), receipt, state.get("exact")])
 
 
@@ -384,15 +388,46 @@ def _check_root(root, state):
 def check_receipt(root, state, excluded, blocked):
     """Validate the entire set before showing a path, bin or appendix."""
     _check_root(root, state)
-    receipt = state["report_figures"]
     _training_rows(state)
+    if "report_figures" not in state and "figure_exclusions" not in state:
+        # A retired set still requires a safe directory and current corpus.
+        return
+    receipt = state.get("report_figures")
+    revision = receipt.get("revision") if isinstance(receipt, dict) else None
+    if type(revision) is not int or not 0 <= revision <= state["revision"]:
+        raise UnavailableFigures("Invalid figure revision withheld.")
+    # A legacy receipt without a binding can only establish the current revision.
     legacy = (not excluded and not blocked and "figure_exclusions" not in state
+              and revision == state["revision"]
               and receipt.get("directory") == f"figures/revision-{state['revision']}"
               and isinstance(receipt.get("bins"), dict))
-    if (receipt.get("revision") != state["revision"]
-            or (not legacy and state.get("figure_exclusions") != _binding(state, excluded | set(blocked), receipt))):
+    if not legacy and state.get("figure_exclusions") != _binding(state, excluded | set(blocked), receipt):
         raise UnavailableFigures("Stale figure receipt withheld.")
     _files(state, receipt)
+    if revision < state["revision"]:
+        raise ExpiredFigures()
+
+
+def can_retire(root, db, state):
+    """Check the outgoing inputs while their binding can still be verified."""
+    try:
+        check_receipt(root, state, _publication_keys(db, state), ())
+    except ExpiredFigures:
+        return True
+    except (UnavailableFigures, ledger.IneligibleCertificate):
+        return False
+    return True
+
+
+def retire(state):
+    """Drop only the pointer to valid old plots, never their files or a safety warning."""
+    try:
+        _files(state, state["report_figures"])
+        _training_rows(state)
+    except (UnavailableFigures, ledger.IneligibleCertificate):
+        return
+    state.pop("report_figures")
+    state.pop("figure_exclusions", None)
 
 
 def _files(state, receipt):
@@ -402,6 +437,10 @@ def _files(state, receipt):
             or (root / "figures").is_symlink() or (root / directory).is_symlink()):
         raise UnavailableFigures("Unsafe figure path withheld.")
     files = [directory / f"{name}.{ext}" for name in NAMES for ext in ("csv", "png", "pdf")]
+    # Each histogram recorded in the receipt also has a pair of count plots.
+    for name in NAMES:
+        if name in receipt["bins"]:
+            files.extend(directory / f"{name}-counts.{ext}" for ext in ("png", "pdf"))
     for field, name in (("capture_evidence", "capture-evidence.md"), ("radius_sweep", "radius-sweep.md")):
         if field in receipt:
             if receipt[field] != str(directory / name):
@@ -562,7 +601,7 @@ def history(root, offset, limit):
     with runtime._connect(root) as db:
         db.execute("BEGIN")
         state = runtime._read(db)
-        if state.get("report_figures") and state["contract"].get("discovery_protocol") == 6:
+        if "report_figures" in state and state["contract"].get("discovery_protocol") == 6:
             try:
                 check_receipt(root, state, _publication_keys(db, state), ())
             except (UnavailableFigures, ledger.IneligibleCertificate):
@@ -601,7 +640,8 @@ def ensure(root):
         state = runtime._read(db)
         v6 = state["contract"].get("discovery_protocol") == 6
         excluded = _publication_keys(db, state) if v6 else set()
-        if state.get("report_figures", {}).get("revision") == state["revision"]:
+        receipt = state.get("report_figures")
+        if isinstance(receipt, dict) and receipt.get("revision") == state["revision"]:
             try:
                 if v6:
                     check_receipt(root, state, excluded, ())

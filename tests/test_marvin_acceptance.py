@@ -657,7 +657,18 @@ def test_real_posttraining_kernel_runs_paid_blocks_with_only_committed_children(
     assert block["results"]["live"]["checkpoint"] != key
     assert (root / block["report_figures"]["directory"] / "boosting.pdf").is_file()
     if kind == "categorical":
-        again = advance("live", {"iterations": 1}, block["revision"])
+        marvin["ask_mathematician"](
+            question="Continue?", evidence="One live block completed.", default_if_no_answer="Continue."
+        )
+        paused = marvin["inspect_discovery"]()
+        assert paused["pause"] and "report_warning" not in paused
+        cli(capsys, "steer", root, "Continue.")
+        resumed = cli(capsys, "discovery", "inspect", root)
+        assert resumed["revision"] == block["revision"] + 2
+        assert resumed["report_figures"] is None and "report_warning" not in resumed
+        assert not marvin["read_history"](stage="report")["rows"]
+        again = advance("live", {"iterations": 1}, resumed["revision"])
+        assert again["report_figures"]["revision"] == again["revision"]
         assert again["live_iterations"] == 2
         assert (
             again["results"]["live"]["checkpoint"]

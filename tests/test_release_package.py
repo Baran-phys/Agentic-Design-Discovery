@@ -21,7 +21,10 @@ PRIVATE = ("ledger_archive", "lineage_analysis", "lineage_rehearsal",
            "lineage_replay", "rehearsal_storage", "storage_budget")
 STORAGE_TESTS = ("archive_cli", "archive_stream", "campaign_archive", "compact_ledger",
                  "compact_runtime", "compact_replay", "occurrence_codec")
+DISTRIBUTION_TESTS = (*STORAGE_TESTS, "discrete_golden", "discrete_campaign_golden", "certificate_eligibility",
+                      "exact_interruption", "report_recovery", "agent_bridge", "marvin_acceptance", "marvin_tools")
 RESOURCES = {
+    "agent_bridge.py", "core/cli.py", "core/runtime.py", "marvin/figures.py", "marvin/designs.py",
     "core/occurrence_codec.py", "core/compact_ledger.py", "core/archive_stream.py",
     "core/campaign_archive.py", "archive_cli.py",
     "core/certificates.py", "core/exact.py", "flow/discrete.py", "marvin/capture_panel.py",
@@ -42,11 +45,8 @@ def distributions(tmp_path_factory):
             shutil.copyfile(ROOT / name, base / name)
     shutil.copytree(ROOT / "src/agenticdd", base / "src/agenticdd",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    for name in ("tests/test_discrete_golden.py", "tests/test_discrete_campaign_golden.py",
-                 "tests/test_certificate_eligibility.py", "tests/test_exact_interruption.py", "tests/test_report_recovery.py"):
-        (base / name).parent.mkdir(exist_ok=True)
-        shutil.copyfile(ROOT / name, base / name)
-    for test in STORAGE_TESTS:
+    (base / "tests").mkdir()
+    for test in DISTRIBUTION_TESTS:
         path = f"tests/test_{test}.py"
         shutil.copyfile(ROOT / path, base / path)
     # Exercise exclusions even in a publication tree where the originals are absent.
@@ -76,7 +76,7 @@ def test_engine_version_and_commands(distributions):
     for data in (wheel.read(metadata), archive.extractfile(files["PKG-INFO"]).read()):
         package = BytesParser().parsebytes(data)
         assert package["Name"] == "agenticdd"
-        assert package["Version"] == __version__ == "1.3.0"
+        assert package["Version"] == __version__ == "1.3.1"
     scripts = ConfigParser()
     scripts.read_string(wheel.read(info + "/entry_points.txt").decode())
     assert dict(scripts["console_scripts"]) == {
@@ -90,7 +90,7 @@ def test_resources_in_both_distributions(distributions):
         path = "agenticdd/" + name
         expected = (ROOT / "src" / path).read_bytes()
         assert wheel.read(path) == archive.extractfile(files["src/" + path]).read() == expected
-    for test in (*STORAGE_TESTS, "discrete_golden", "discrete_campaign_golden", "certificate_eligibility", "exact_interruption", "report_recovery"):
+    for test in DISTRIBUTION_TESTS:
         assert f"tests/test_{test}.py" in files
 
 
@@ -126,6 +126,7 @@ def test_public_tree_excludes_only_the_named_research_tools():
 def test_release_documents_identify_the_engine_and_protocol_options():
     readme = (ROOT / "README.md").read_text()
     inventory = (ROOT / "MANIFEST.md").read_text()
+    assert "1.3.1" in readme and "1.3.1" in inventory
     assert "1.3.0" in readme and "1.3.0" in inventory
     assert "1.2.0" in readme
     assert all(k in readme for k in ("compact-v1", "archive pack", "archive verify", "archive restore"))

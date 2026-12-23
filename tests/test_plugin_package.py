@@ -17,7 +17,7 @@ def test_manifests_parse_and_agree():
     claude = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text())
     codex = json.loads((PLUGIN / ".codex-plugin" / "plugin.json").read_text())
     assert claude["name"] == codex["name"] == "agenticdd" and claude["version"] == codex["version"]
-    assert claude["version"] == __version__ == "1.3.0"
+    assert claude["version"] == __version__ == "1.3.1"
     assert (PLUGIN / codex["skills"]).is_dir()
     market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
     entry = market["plugins"][0]
@@ -39,11 +39,11 @@ def test_the_skill_names_its_files_and_the_commands_it_uses_exist():
     for command in ("contract families", "contract new", "problem new", "problem check", "problem freeze", "agenticdd create",
                     '--rehearsal --open-ended --floors tutorial --development --model "MODEL"'):
         assert command in everything, command
-    for phrase in ("PYTHON -m pip install 'agenticdd>=1.3.0'", "PYTHON -m agenticdd doctor", "download.pytorch.org/whl/cpu"):
+    for phrase in ("PYTHON -m pip install 'agenticdd>=1.3.1'", "PYTHON -m agenticdd doctor", "download.pytorch.org/whl/cpu"):
         assert phrase in everything, phrase
     assert "venv/bin/agenticdd" not in everything  # the commands are those of the environment the agent chose
     assert all(term in text for term in ("--ledger-storage", "compact-v1", "archive pack", "archive verify", "archive restore"))
-    assert ">=1.3.0" in text and "--update" in text
+    assert ">=1.3.1" in text and "v1.3.1" in text and "--update" in text
     assert "outside any source checkout" in text and "agenticdd doctor" in text
     for verb in ("next", "reply", "wait", "again", "answer", "summary"):
         assert f"M ROOT {verb}" in everything
@@ -61,7 +61,8 @@ def test_the_campaign_rules_match_the_tutorial_file():
 
 @pytest.mark.parametrize("version,launcher,ready", [
     ("1.1.0", True, False), ("1.1.0", False, False), ("1.3.0rc1", True, False),
-    ("1.3.0", False, False), ("1.2.0", True, False), ("1.2.1", True, False), ("1.3.0", True, True), ("1.10.0", True, True),
+    ("1.3.0", False, False), ("1.2.0", True, False), ("1.2.1", True, False), ("1.3.0", True, False),
+    ("1.3.1rc1", True, False), ("1.3.1", False, False), ("1.3.1", True, True), ("1.10.0", True, True),
 ])
 def test_setup_checks_installed_engine_without_installing(tmp_path, version, launcher, ready):
     # A disposable environment, stub imports and an empty tool path keep the fallback offline.
@@ -80,7 +81,7 @@ def test_setup_checks_installed_engine_without_installing(tmp_path, version, lau
                  "networkx", "matplotlib", "x_transformers", "sklearn", "threadpoolctl", "smac", "ConfigSpace"):
         (site / (name + ".py")).write_text(f"__version__ = {version!r}\n")
     # A newer source checkout must not disguise an older installed engine.
-    (tmp_path / "agenticdd.py").write_text("__version__ = '1.3.0'\n")
+    (tmp_path / "agenticdd.py").write_text("__version__ = '1.3.1'\n")
     meta = site / "fixture-1.0.dist-info"
     meta.mkdir()
     (meta / "entry_points.txt").write_text("[agenticdd.discovery_tasks]\nheilbronn-square = fixture:main\n[agenticdd.discovery_checkers]\nheilbronn-square = fixture:check\n")
@@ -94,7 +95,7 @@ def test_setup_checks_installed_engine_without_installing(tmp_path, version, lau
         assert result.returncode == 0 and "engine ready" in result.stdout, result.stderr
     else:
         assert result.returncode != 0 and "engine ready" not in result.stdout
-        assert "1.3.0" in result.stderr and "--update" in result.stderr
+        assert "1.3.1" in result.stderr and "--update" in result.stderr
     assert "Installing" not in result.stdout
     if ready:
         (site / "tiktoken.py").write_text("raise ImportError('broken dependency')")
@@ -118,7 +119,7 @@ def test_setup_requires_explicit_consent(tmp_path, flags, existing, python, ok):
     assert "curl" not in records and "uv" not in records and "main" not in records
     if ok:
         assert run.returncode == 0, run.stderr
-        assert records.count("refs/tags/v1.3.0.zip") == 2
+        assert records.count("refs/tags/v1.3.1.zip") == 2
         assert "download.pytorch.org/whl/cpu" in records
     else:
         assert run.returncode != 0 and not records

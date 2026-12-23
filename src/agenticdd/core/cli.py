@@ -315,6 +315,34 @@ def _close_by_report(root):
     figures.ensure(root)
 
 
+def _visible_report(path, result, receipt):
+    """Keep Marvin's text and show a backend appendix only for its validated figure set."""
+    message = result["final_message"]
+    if "\n\n" not in message or not result.get("trace_head"):
+        return message
+    with host._lock(path, read_only=True):
+        _, events = host._load(path, torn={})
+    if events[-1]["sha256"] != result["trace_head"]:
+        raise ValueError("The session changed while reading the report. Retry status.")
+    # Match the exact suffix recorded by the backend, even if Marvin wrote similar prose.
+    opening = next((e for e in reversed(events) if e["kind"] == "user"
+                    and e.get("opening_stage") == "report" and "host_report_appendix" in e), None)
+    if not opening:
+        return message
+    # The opening can omit the JSON receipt for space. Read the backend's
+    # declarations in order, stopping before any free-text verdict reasons.
+    prefix, capture, tail = opening["content"].partition("\n\nThe backend appends `")
+    _, sweep, sweep_tail = prefix.partition("\n\nAgenticDD recorded the full radius sweep in `")
+    recorded = {}
+    if sweep:
+        recorded["radius_sweep"] = sweep_tail.partition("`")[0]
+    if capture:
+        recorded["capture_evidence"] = tail.partition("`")[0]
+    if recorded and all(receipt.get(key) == path for key, path in recorded.items()):
+        return message
+    return message.removesuffix("\n\n" + opening["host_report_appendix"])
+
+
 def session(
     root,
     op,
@@ -371,6 +399,8 @@ def session(
                     from agenticdd.core.exact import public_summary
 
                     result["exact"] = public_summary(snapshot["exact"])
+            elif result.get("final_message"):
+                result["final_message"] = _visible_report(path, result, snapshot.get("report_figures") or {})
         return result
     if op == "respond":
         state = _campaign()

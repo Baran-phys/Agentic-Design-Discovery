@@ -309,6 +309,28 @@ def summary(root):
         for name in ("capture.png", "boosting.png"):
             if (folders[-1] / name).is_file():
                 print(f"  {folders[-1] / name}")
+    if campaign.get("protocol") == 6:
+        from agenticdd.llm.host import MODEL_BOUNDARIES, TERMINAL
+
+        # A request can open the report turn, generate plots and charge the campaign.
+        status = session.get("status")
+        if status in TERMINAL:
+            return _next(root, "report")
+        pause = campaign.get("pause") or {}
+        if pause.get("kind") == "waiver":
+            print("The operator can sign this waiver with waive or decline it with steer.")
+            print(json.dumps(pause.get("payload"), indent=1))
+            return _next(root, "stop")
+        question = session.get("clarification") if status == "awaiting_clarification" else pause.get("question")
+        if question:
+            print(question)
+            return _next(root, "answer")
+        if status == "awaiting_provider":
+            return _next(root, "wait")
+        if status in MODEL_BOUNDARIES:
+            return _next(root, "next")
+        print(session.get("error") or f"Session status is {status}.")
+        return _next(root, "stop")
     over = session.get("status") == "completed" or "no model turn available" in str(_cli("request", root).get("error", ""))
     _next(root, "report" if over else "next")
 
