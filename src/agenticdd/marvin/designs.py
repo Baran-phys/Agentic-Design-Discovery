@@ -374,9 +374,9 @@ def _design(root, obj, reason, source):
                 expired, _ = deadline._supervise(
                     packet, started + allowed, worker_module=__name__
                 )
-                if expired:
-                    raise TimeoutError("other bucket verification deadline reached")
-                reply = json.loads(packet.with_suffix(".result").read_bytes())
+                reply = {} if expired else json.loads(packet.with_suffix(".result").read_bytes())
+            if expired or (state["contract"]["discovery_protocol"] == 6 and reply.get("timeout")):
+                raise TimeoutError("other bucket verification deadline reached")
             if "error" in reply:
                 raise ValueError(reply["error"])
             verified = reply["result"]

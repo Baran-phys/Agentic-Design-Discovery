@@ -213,6 +213,133 @@ def test_the_channel_names_itself_by_the_full_path_of_the_installed_command(monk
     monkeypatch.setattr(sys, "argv", ["/somewhere/agenticdd/agent_bridge.py", "ROOT", "next"])
     assert agent_bridge._me() == f"{sys.executable} -m agenticdd.agent_bridge"
 
+
+@pytest.mark.parametrize("with_sweep", [False, True])
+def test_summary_preserves_accepted_report_after_figure_expiry(campaign, with_sweep):
+    from agenticdd.core import runtime
+    from agenticdd.llm import host
+    from agenticdd.marvin import figures, tools
+
+    root = campaign
+    with runtime._connect(root, write=True) as db:
+        state = runtime._read(db)
+        state.update(phase="budget_review", stop_reason="physical_budget")
+        if with_sweep:
+            state["results"]["screen"] = dict(
+                plausible=True, probe_radius=0.25, radius_sweep=dict(
+                    criterion="wins", cells=[dict(radius=0.25, checkpoint="a", arms={})]))
+        runtime._save(db, state)
+    request = host.request_turn(root / "host")
+    message = "The search ended at the budget limit.\n\nMy radius sweep notes."
+    accepted = host.submit_turn(
+        root / "host", request_id=request["request_id"],
+        response=dict(content=message, tool_calls=[]), handlers=cli.handlers(root),
+        report_ready=lambda: True,
+    )
+    assert accepted["status"] == "completed"
+    previous = runtime.inspect(root)["report_figures"]
+    if with_sweep:
+        assert previous["radius_sweep"] in accepted["final_message"]
+    assert cli.session(root, "status")["final_message"] == accepted["final_message"]
+    tools.ask_mathematician(root, "Archive?", "Search complete.", "Wait.")
+    tools.steer(root, "Wait.")
+    before = (root / runtime.DATABASE).read_bytes()
+    journal = root / "host" / "trace.jsonl"
+    original = journal.read_bytes()
+    shown = bridge(root, "summary")
+    assert message in shown and "Stale figure" not in shown
+    assert previous["directory"] not in shown
+    assert cli.session(root, "status")["final_message"] == message
+    assert (root / runtime.DATABASE).read_bytes() == before
+    assert journal.read_bytes() == original
+    if with_sweep:
+        assert figures.ensure(root)["directory"] != previous["directory"]
+        assert cli.session(root, "status")["final_message"] == message
+        assert journal.read_bytes() == original
+
+
+def test_capture_reason_cannot_restore_an_expired_appendix(campaign):
+    from agenticdd.llm import host
+
+    path = campaign / "host"
+    manifest, events = host._load(path)
+    old = "figures/revision-4/capture-evidence.md"
+    new = "figures/revision-6/capture-evidence.md"
+    appendix = f"## Capture evidence\n\nMarvin recorded **launch**. Compare with `{new}`."
+    message = "My notes.\n\n" + appendix
+    content = f"Report\n\nThe backend appends `{old}` to the final report.\n\n{appendix}"
+    host._append(path, manifest, events, "user", opening_stage="report",
+                 content=content, host_report_appendix=appendix)
+    host._append(path, manifest, events, "terminated", status="completed", final_message=message)
+    status = host.status(path)
+    assert cli._visible_report(path, status, {"capture_evidence": old}) == message + "\n\n" + appendix
+    assert cli._visible_report(path, status, {"capture_evidence": new}) == message
+    assert cli._visible_report(path, status, {}) == message
+
+
+@pytest.mark.parametrize("status,expected", [
+    ("interrupted", "stop"), ("awaiting_clarification", "answer"), ("awaiting_provider", "wait"),
+    ("awaiting_model", "next"), ("awaiting_final_report", "next"), ("completed", "report"),
+])
+def test_summary_uses_session_status_without_requesting_a_turn(tmp_path, monkeypatch, capsys, status, expected):
+    from agenticdd import agent_bridge
+
+    def read(op, root):
+        assert op in ("inspect", "status")
+        if op == "inspect":
+            return dict(protocol=6, phase="live", reward_display={"label": "score"})
+        return dict(status=status, clarification="Continue?")
+
+    monkeypatch.setattr(agent_bridge, "_cli", read)
+    agent_bridge.summary(tmp_path)
+    text = capsys.readouterr().out
+    assert last(text).startswith("NEXT: " + expected)
+    if expected == "answer":
+        assert "Continue?" in text
+
+
+@pytest.mark.parametrize("waiver", [False, True])
+def test_summary_with_no_question_does_not_send_an_answer(tmp_path, monkeypatch, capsys, waiver):
+    from agenticdd import agent_bridge
+
+    def read(op, root):
+        assert op in ("inspect", "status")
+        if op == "inspect":
+            pause = dict(kind="waiver", payload=dict(floor="fit_passes", bound=20)) if waiver else None
+            return dict(protocol=6, phase="live", reward_display={"label": "score"}, pause=pause)
+        return dict(status="awaiting_model" if waiver else "awaiting_clarification")
+
+    monkeypatch.setattr(agent_bridge, "_cli", read)
+    agent_bridge.summary(tmp_path)
+    text = capsys.readouterr().out
+    assert last(text).startswith("NEXT: stop")
+    if waiver:
+        assert "fit_passes" in text and "waive" in text and "decline" in text
+
+
+def test_summary_does_not_open_an_unrequested_report_turn(campaign):
+    from agenticdd.core import runtime
+    from agenticdd.marvin import figures, tools
+
+    root = campaign
+    with runtime._connect(root, write=True) as db:
+        state = runtime._read(db)
+        state.update(phase="budget_review", stop_reason="physical_budget")
+        runtime._save(db, state)
+    receipt = figures.ensure(root)
+    tools.ask_mathematician(root, "Archive?", "Search complete.", "Wait.")
+    tools.steer(root, "Wait.")
+    assert cli.session(root, "status")["status"] == "awaiting_model"
+    journal = root / "host" / "trace.jsonl"
+    original = journal.read_bytes()
+    before = (root / runtime.DATABASE).read_bytes()
+    output = bridge(root, "summary")
+    assert last(output).startswith("NEXT: next")
+    assert journal.read_bytes() == original
+    assert (root / runtime.DATABASE).read_bytes() == before
+    assert list((root / "figures").iterdir()) == [root / receipt["directory"]]
+
+
 @pytest.mark.parametrize("has_receipt", [False, True])
 def test_summary_uses_only_validated_receipt(tmp_path, monkeypatch, capsys, has_receipt):
     from agenticdd import agent_bridge

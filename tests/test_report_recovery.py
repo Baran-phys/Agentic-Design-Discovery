@@ -3,10 +3,170 @@ import json
 
 import pytest
 
-from agenticdd.core import cli, flow, runtime
-from agenticdd.marvin import designs, figures, session
+from agenticdd.core import cli, flow, runtime, source
+from agenticdd.marvin import designs, figures, session, tools
 from test_certificate_eligibility import campaign, entry
 from test_exact_campaign import MATRIX
+
+
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_saved_figure_expiry_is_read_only_and_preserves_status(tmp_path, storage, monkeypatch):
+    with campaign(tmp_path, storage=storage) as (db, s, _, _):
+        s["phase"] = "live"
+        tools.record(db, s, "live", dict(complete=True))
+    receipt = figures.ensure(tmp_path)
+    # Reopen the state saved by 1.3.0 after a question and its answer.
+    tools.ask_mathematician(tmp_path, "Continue?", "Block complete.", "Wait.")
+    tools.steer(tmp_path, "Continue.")
+    (tmp_path / "host").mkdir(exist_ok=True)
+    message = "Accepted report"
+    monkeypatch.setattr(cli.host, "status", lambda p: dict(status="completed", final_message=message))
+    before = (tmp_path / runtime.DATABASE).read_bytes()
+    files = set((tmp_path / "figures").rglob("*"))
+    for _ in range(2):
+        snapshot = runtime.inspect(tmp_path)
+        assert snapshot["revision"] == receipt["revision"] + 2
+        assert snapshot["report_figures"] is None
+        assert "report_warning" not in snapshot
+        assert figures.history(tmp_path, 0, 10)["total"] == 0
+        assert cli.session(tmp_path, "status")["final_message"] == message
+    assert (tmp_path / runtime.DATABASE).read_bytes() == before
+    assert set((tmp_path / "figures").rglob("*")) == files
+    current = figures.ensure(tmp_path)
+    assert current["revision"] == snapshot["revision"]
+    assert current == runtime.inspect(tmp_path)["report_figures"]
+    assert (tmp_path / receipt["directory"] / "boosting.csv").is_file()
+
+
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_new_acquisition_and_fit_retire_previous_plots(tmp_path, storage, monkeypatch):
+    with campaign(tmp_path, storage=storage, mode="discovery") as (db, s, _, _):
+        s.update(phase="live", frozen_recipe={"radius": .25}, post_opened=True)
+        s["results"]["acquire"] = dict(training=[], holdout=[])
+        s["results"]["fit"] = dict(checkpoint="earlier", corpus=flow._store_corpus(s, []))
+        s["profile"].update(batch_min=1, batch_default=1, batch_fraction_max=1)
+        runtime._save(db, s)
+    receipt = figures.ensure(tmp_path)
+    row = dict(entry("train", 320), object={"matrix": MATRIX})
+    data = dict(complete=True, training=[row], holdout=[], elite_threshold=0)
+    monkeypatch.setattr(source, "execute", lambda action, *a: data if action == "acquire" else dict(complete=True))
+    acquired = runtime.advance(tmp_path, "acquire", {}, 0)
+    assert acquired["phase"] == "learnability"
+    assert runtime.advance(tmp_path, "learnability", {}, 1)["phase"] == "fit"
+    figures.ensure(tmp_path)
+    corpus = flow._store_corpus(s, [row])
+    monkeypatch.setattr(flow, "execute", lambda *a: dict(complete=True, checkpoint="new", corpus=corpus))
+    fitted = runtime.advance(tmp_path, "fit", {}, 2)
+    assert fitted["phase"] == "screen"
+    for snapshot in (acquired, fitted):
+        assert snapshot["report_figures"] is None and "report_warning" not in snapshot
+    assert (tmp_path / receipt["directory"] / "capture.csv").is_file()
+    (tmp_path / "fit-corpora" / corpus).unlink()
+    assert "corpus" in runtime.inspect(tmp_path)["report_warning"]
+
+
+@pytest.mark.parametrize("damage", ["before", "during", None])
+def test_retirement_rechecks_files_and_charges_validation(tmp_path, monkeypatch, damage):
+    with campaign(tmp_path, mode="discovery") as (db, s, _, _):
+        s["phase"] = "acquire"
+        runtime._save(db, s)
+    receipt = figures.ensure(tmp_path)
+    path = tmp_path / receipt["directory"] / "capture.csv"
+    if damage == "before":
+        path.unlink()
+
+    def acquire(*args):
+        if damage == "during":
+            path.unlink()
+        return dict(complete=True, training=[entry("train", 1)], holdout=[])
+
+    # One second of supervisor startup and one for each corpus validation.
+    clock = 1
+    read = figures._training_rows
+
+    def timed_read(state):
+        nonlocal clock
+        clock += 1
+        return read(state)
+
+    monkeypatch.setattr(source, "execute", acquire)
+    monkeypatch.setattr(figures, "_training_rows", timed_read)
+    monkeypatch.setattr(runtime.time, "perf_counter", lambda: clock)
+    monkeypatch.setattr(runtime.time, "monotonic", lambda: clock)
+    result = runtime.advance(tmp_path, "acquire", {}, 0, supervisor_started=0, hard_deadline=60)
+    assert result["phase"] == "learnability"
+    if damage:
+        assert "withheld" in result["report_warning"]
+    else:
+        with runtime._connect(tmp_path) as db:
+            assert db.execute("SELECT SUM(wall) FROM charges WHERE stage='acquire'").fetchone() == (3,)
+            assert runtime._read(db)["history"][-1]["wall_seconds"] == 3
+
+
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+def test_ordinary_exact_settlement_expires_old_figures(tmp_path, storage, monkeypatch):
+    with campaign(tmp_path, storage=storage, mode="discovery") as (db, s, _, _):
+        s["phase"] = "prior"
+        runtime._save(db, s)
+    monkeypatch.setattr(type(runtime._task(s)), "fast_reward", True, raising=False)
+    figures.ensure(tmp_path)
+    result = runtime.advance(tmp_path, "prior", {}, 0)
+    assert "exact" in result and result["report_figures"] is None
+    assert "report_warning" not in result
+
+
+@pytest.mark.parametrize("damage", ["binding", "exact", "future", "appendix", "private",
+                                    "boosting.csv", "boosting-counts.pdf", "capture-counts.png"])
+def test_revision_drift_cannot_mask_damage(tmp_path, monkeypatch, damage):
+    with campaign(tmp_path) as (db, s, draw, _):
+        row = draw()
+        s["results"]["screen"] = dict(
+            plausible=True, probe_radius=0.25, radius_sweep=dict(
+                criterion="wins", cells=[dict(radius=0.25, checkpoint="a", arms={})]))
+        runtime._save(db, s)
+    receipt = figures.ensure(tmp_path)
+    with runtime._connect(tmp_path, write=True) as db:
+        state = runtime._read(db)
+        if damage == "binding":
+            state["figure_exclusions"] = "invalid"
+        elif damage == "exact":
+            state["exact"] = dict(owed=True, best=None)
+        elif damage == "future":
+            state["report_figures"]["revision"] = 9
+        elif damage == "private":
+            state["results"]["acquire"] = dict(holdout=[dict(key=row["key"])])
+        elif damage == "appendix":
+            (tmp_path / receipt["radius_sweep"]).unlink()
+        else:
+            (tmp_path / receipt["directory"] / damage).unlink()
+        tools.record(db, state, "ask_mathematician", dict(paused=False))
+    (tmp_path / "host").mkdir(exist_ok=True)
+    monkeypatch.setattr(cli.host, "status", lambda p: dict(status="completed", final_message="unsafe"))
+    snapshot = runtime.inspect(tmp_path)
+    assert snapshot["report_figures"] is None and snapshot["report_warning"]
+    if damage == "private":
+        assert "Ineligible historical evidence" in snapshot["report_warning"]
+    assert "final_message" not in cli.session(tmp_path, "status")
+    assert not figures.history(tmp_path, 0, 10)["rows"]
+
+
+@pytest.mark.parametrize("bad", [None, False, [], {}, "missing"])
+def test_malformed_receipt_cannot_bypass_a_stored_binding(tmp_path, bad):
+    with campaign(tmp_path):
+        pass
+    old = figures.ensure(tmp_path)
+    with runtime._connect(tmp_path, write=True) as db:
+        state = runtime._read(db)
+        if bad == "missing":
+            del state["report_figures"]
+        else:
+            state["report_figures"] = bad
+        runtime._save(db, state)
+    assert runtime.inspect(tmp_path)["report_warning"]
+    assert not figures.history(tmp_path, 0, 10)["rows"]
+    fresh = figures.ensure(tmp_path)
+    assert fresh["directory"] != old["directory"]
+    assert runtime.inspect(tmp_path)["report_figures"] == fresh
 
 
 @pytest.mark.parametrize("storage", [None, "compact-v1"])

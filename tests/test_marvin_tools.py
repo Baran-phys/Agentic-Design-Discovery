@@ -320,6 +320,59 @@ def test_signed_operator_response_applies_only_the_requested_grouped_floor(
         assert state["profile"]["elite_reference_min"] == 2000
 
 
+@pytest.mark.parametrize("storage", [None, "compact-v1"])
+@pytest.mark.parametrize("failure", ["worker_timeout", "supervisor_timeout", "replay_error"])
+def test_proposal_replay_failure_settles_once_and_allows_retry(tmp_path, monkeypatch, storage, failure):
+    import subprocess
+    import tempfile
+    from agenticdd.core import artifacts, deadline
+    from agenticdd.marvin import designs
+    from agenticdd.marvin.tools import read_certificate
+    from test_certificate_eligibility import campaign as signed_rows
+    from test_exact_campaign import MATRIX
+
+    with signed_rows(tmp_path, storage=storage) as (db, state, _, _):
+        state["phase"] = "prior"
+        runtime._save(db, state)
+    obj = {"matrix": MATRIX}
+
+    def replay(*args):
+        if failure == "replay_error":
+            raise ValueError("replay refused")
+        raise subprocess.TimeoutExpired("independent replay", 1)
+
+    def supervise(packet, until, **kwargs):
+        if failure == "supervisor_timeout":
+            return True, 0
+        # Exercise the actual worker's response encoding, including timeout-only replies.
+        with tempfile.TemporaryFile() as notification:
+            designs._worker(packet, notification.fileno())
+        return False, 0
+
+    error, reason = ((ValueError, "replay refused") if failure == "replay_error"
+                     else (TimeoutError, "other bucket verification deadline reached"))
+    with monkeypatch.context() as patch:
+        patch.setattr(artifacts, "independent", replay)
+        patch.setattr(deadline, "_supervise", supervise)
+        with pytest.raises(error, match=reason):
+            designs.propose_design(tmp_path, obj, "Check the pattern.", "pattern")
+    with runtime._connect(tmp_path) as db:
+        state = runtime._read(db)
+        assert state["pending"] is None and state["revision"] == 1
+        assert not state.get("marvin_candidates") and not state.get("marvin_submitted_keys")
+        assert not db.execute("SELECT 1 FROM occurrences").fetchone()
+        assert not db.execute("SELECT 1 FROM certificates").fetchone()
+        (wall,), = db.execute("SELECT wall FROM charges WHERE stage='propose_design'")
+        (packet,), = db.execute("SELECT packet FROM events WHERE action='propose_design'")
+        event = json.loads(packet)
+        assert event["revision"] == 1 and event["result"]["reason"] == reason
+        assert event["result"]["cost_seconds"] == wall > 0
+    retry = designs.propose_design(tmp_path, obj, "Retry the same pattern.", "pattern")
+    assert retry["staged"] and retry["certificate"]["score"] == 320
+    assert read_certificate(tmp_path, 0)["independently_checked"]
+    assert runtime.inspect(tmp_path)["public_certificate_count"] == 1
+
+
 def test_charged_deadline_does_not_insert_or_leave_a_pending_proposal(tmp_path):
     from agenticdd.marvin.tools import handlers
 

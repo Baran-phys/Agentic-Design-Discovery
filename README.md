@@ -16,9 +16,15 @@ AgenticDD searches for mathematical designs (point sets, packings, matrices, cod
 7. Only then **FlowTTD**: the model proposes children of good parents, the verifier scores them, and the model is post-trained on the outcome.
 8. A certified design, or a re-plan; and Marvin's report with the two histograms.
 
-## Ledger storage in 1.3.0
+## Maintenance update 1.3.1
 
-With approval, upgrade the engine in your chosen environment with `python -m pip install --upgrade 'agenticdd>=1.3.0'` and run `python -m agenticdd doctor`. The plugin fallback `sh plugin/skills/marvin/scripts/setup.sh` only checks the environment. With explicit approval use `--install` for a new environment or `--update` for an existing one. It requires Python 3.10–3.13 and uses the pinned v1.3.0 archive. Python setup is separate.
+In protocol 6, an ordinary action after FlowTTD can leave the figures a revision behind. The backend omits expired plots and their appendix while keeping Marvin's accepted text available. Reading `inspect`, `status` or `summary` adds no charges and generates no figures. The next FlowTTD call or report opening refreshes the plots. If the backend cannot validate the evidence or the figure receipt, it still warns and withholds the affected report.
+
+If the independent replay of an ordinary proposal times out, `propose_design` reports the timeout and releases the reservation. The backend charges the attempt once. You can retry if the stage and budget still allow it. For a declared fast reward, the existing deferred check keeps a pending target claim.
+
+With approval, upgrade the engine in your chosen environment with `python -m pip install --upgrade 'agenticdd>=1.3.1'` and run `python -m agenticdd doctor`. The plugin fallback `sh plugin/skills/marvin/scripts/setup.sh` only checks the environment. With explicit approval use `--install` for a new environment or `--update` for an existing one. It requires Python 3.10–3.13 and uses the pinned v1.3.1 archive. Python setup is separate.
+
+## Ledger storage in 1.3.0
 
 For a **new protocol 6 campaign**, add `--ledger-storage compact-v1` to `agenticdd contract new`, or set `"ledger_storage": "compact-v1"` in the contract before signing it. The choice is fixed for the campaign. Omit the key for the original SQLite layout. Existing campaigns keep their layout. Older engines cannot read compact databases.
 
@@ -83,7 +89,7 @@ Then write, for example:
 
 What happens:
 
-1. **Engine.** The 1.3.0 plugin requires AgenticDD 1.3.0 or later. Approve an upgrade before using an older installation with this plugin. On first use the agent looks for it in your Python environment and asks before installing it. With PyTorch already present the download is about 100 MB; otherwise about 300 MB (about 1.2 GB on disk, most of it PyTorch).
+1. **Engine.** The 1.3.1 plugin requires AgenticDD 1.3.1 or later. Approve an upgrade before using an older installation with this plugin. On first use the agent looks for it in your Python environment and asks before installing it. With PyTorch already present the download is about 100 MB; otherwise about 300 MB (about 1.2 GB on disk, most of it PyTorch).
 2. **Contract.** The agent studies your problem, asks what it needs, and shows you the contract in plain words: design, reward, target, time and CPUs. It proposes a clock of two hours and asks how long you want to give: the clock is the time Marvin has for the search. One pass through the pipeline takes 15 to 30 minutes for Heilbronn with 13 points in the measured campaigns; after that Marvin keeps improving the result until the clock ends. The host's pilot times your problem on your machine and says when the clock must be longer. No clock runs yet. The campaign starts only after your yes.
 3. **Campaign.** The model you started the chat with plays Marvin through the host's channel. The campaign is open-ended: after one pass through the pipeline Marvin keeps improving the result until the clock you agreed on ends, until it judges that nothing more can be gained, or until you tell it to stop. The pipeline, the floors and the gates are those described below. Questions of Marvin's reach you in the chat.
 4. **End.** You get Marvin's final report, the best value of each stage and two figures. Campaigns are kept in `~/AgenticDD/`.
@@ -95,7 +101,7 @@ The agent can read your files, and the campaign folder holds the sealed referenc
 ## Install by hand
 
 ```bash
-pip install 'agenticdd>=1.3.0'  # in your chosen Python 3.10+ environment
+pip install 'agenticdd>=1.3.1'  # in your chosen Python 3.10+ environment
 agenticdd doctor           # checks the installation and prints the paths of its commands
 ```
 
